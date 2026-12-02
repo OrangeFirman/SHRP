@@ -5,7 +5,7 @@ Native suites, as of December 2, 2026. Each takes the ROM and IPS from the proje
 | Suite | What it covers | Last result |
 | --- | --- | --- |
 | `build\zig\sweet-home-test.exe --rom … --ips … --data-dir … --golden tests/fixtures/frames.json` | Cartridge identity and patching, the 6,830-frame opening route, 14 golden frames, audio, battery saves, save-state files | 69 of 69 |
-| `build\zig\sweet-home-actions-test.exe --rom … --ips …` | Shortcuts against the menu route: equivalence in the foyer, main hall and beside Kazuo; unavailable cases | 311 |
+| `build\zig\sweet-home-actions-test.exe --rom … --ips …` | Shortcuts against the menu route: equivalence in the foyer, main hall and beside Kazuo, including rescuing a stranded teammate; unavailable cases. `--inspect <file.state>` prints the characters as Team sees them, read-only | 400 |
 | `build\zig\sweet-home-frontend-test.exe --rom … --ips … --data-dir … --fixture tests/fixtures/menu-captures.txt` | Menu by gamepad and keyboard, remapping, settings files and upgrades, prompts, slots, the wheel, the title-screen Start, sounds, fast-forward, timing | 531 |
 | `build\zig\sweet-home-layout-test.exe --rom … --ips … --data-dir … --fixture tests/fixtures/layout-captures.txt` | Wide layout in eight scenes at 4:3 to 32:9, panels and anchors, side fill, the room-change skip, settings changes during play | 853 |
 | `python tests/launcher.py` | Launcher: first build, cache, refusals (wrong or damaged files, an unusable data folder, a missing compiler), interrupted build, Clear cache, Forget files | 31 of 31 |

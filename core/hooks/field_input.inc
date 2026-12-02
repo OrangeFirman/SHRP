@@ -46,37 +46,60 @@ static int next_party_row(void) {
     return input.action == PARTY_PICK ? -1 : first;
 }
 
-static int tile(int id, int high, int low) {
-    return (RAM[high + id] << 4) | (RAM[low + id] >> 4);
+/* Team looks only at the point the leader faces, and the shortcut turns the
+ * leader first, so it needs to know which way Team would succeed. This is
+ * the game's own test, transcribed, not an approximation:
+ *   $EE48 the point faced: the leader's position plus a per-facing offset
+ *         (tables at $EE76/$EE7E for X, $EE86/$EE8E for Y)
+ *   $EA09 the highest-numbered character there that $EA24 accepts: present
+ *         ($0400 nonzero and positive), not $618F, same plane ($621B XOR
+ *         not 3), same room ($61FD = $4B), not already led by the leader,
+ *         at that point (coordinates packed as ($046C & $F0) | $0451)
+ *   $DB63 what Team then does with them: refuse if the leader has $618F;
+ *         refuse ($DB59) a character with both $6180 and $6296; rescue
+ *         (recruit path $DBC1, no group limit) one with $6296, the flag of
+ *         a character who is not with the party, such as one stranded
+ *         after a fall; otherwise join unless the groups exceed three. */
+static int team_target(int active, int facing) {
+    static const uint8_t xl[] = {0x08, 0xe8, 0xf8, 0xf8}, xh[] = {0x00, 0xff, 0xff, 0xff},
+                         yl[] = {0xf8, 0xf8, 0x08, 0xe8}, yh[] = {0xff, 0xff, 0x00, 0xff};
+    unsigned x = RAM[0x46c + active] + xl[facing], y = RAM[0x4bd + active] + yl[facing];
+    uint8_t point_x = (uint8_t)(((RAM[0x451 + active] + xh[facing] + (x >> 8)) & 0xff) | (x & 0xff));
+    uint8_t point_y = (uint8_t)(((RAM[0x4a2 + active] + yh[facing] + (y >> 8)) & 0xff) | (y & 0xff));
+    for (int id = 4; id >= 0; id--) {
+        if (id == active || !RAM[0x400 + id] || RAM[0x400 + id] >= 128) continue;
+        if (CART(0x618f + id) || (CART(0x621b + active) ^ CART(0x621b + id)) == 3 || CART(0x61fd + id) != RAM[0x4b]) continue;
+        if (CART(0x616a + id) >= 128 && CART(0x616f + id) == active) continue;
+        if (((RAM[0x46c + id] & 0xf0) | RAM[0x451 + id]) != point_x) continue;
+        if (((RAM[0x4bd + id] & 0xf0) | RAM[0x4a2 + id]) != point_y) continue;
+        return id;
+    }
+    return -1;
 }
 
-/* Team only looks at the tile the leader faces ($EA09). Choose an adjacent
- * character that $DB63 could accept: same room and plane, present, in the
- * party, not already led by the leader, and within the three-person limit.
- * Prefer the current facing when two are adjacent. Returns the direction
- * (0 right, 1 left, 2 down, 3 up) or -1. */
+static int team_accepts(int active, int id) {
+    if (CART(0x6180 + id) && CART(0x6296 + id)) return 0;   /* $DB59 */
+    if (CART(0x6296 + id)) return 1;                         /* rescue */
+    int group = CART(0x616a + id) >= 128 ? CART(0x616a + (CART(0x616f + id) % 5)) : CART(0x616a + id);
+    return ((group + CART(0x616a + active)) & 0xff) < 2;     /* $DBAC: CLC, ADC, CMP #2 */
+}
+
+/* The direction (0 right, 1 left, 2 down, 3 up) in which Team succeeds,
+ * preferring the current facing, or -1. Sets input.actor to the target. */
 static int invite_direction(void) {
-    int active = CART(0x6179), best = -1;
-    if (active >= 5 || CART(0x618f + active) || CART(0x616a + active) >= 2) return -1;
-    for (int id = 4; id >= 0; id--) {
-        if (id == active || !RAM[0x400 + id] || RAM[0x400 + id] >= 128 ||
-            CART(0x618f + id) || CART(0x61fd + id) != RAM[0x4b] ||
-            (CART(0x621b + id) ^ CART(0x621b + active)) == 3 ||
-            CART(0x6296 + id)) continue;
-        int leader = CART(0x616a + id) >= 128 ? CART(0x616f + id) : id;
-        if (leader >= 5 || leader == active ||
-            CART(0x616a + leader) + CART(0x616a + active) >= 2) continue;
-        int dx = tile(id,0x451,0x46c) - tile(active,0x451,0x46c);
-        int dy = tile(id,0x4a2,0x4bd) - tile(active,0x4a2,0x4bd);
-        if (abs(dx) + abs(dy) != 1) continue;
-        int direction = dx == 1 ? 0 : dx == -1 ? 1 : dy == 1 ? 2 : 3;
-        if (best < 0 || direction == RAM[0x55f + active]) {
-            best = direction;
-            input.actor = id;
-            if (direction == RAM[0x55f + active]) break;
+    int active = CART(0x6179);
+    if (active >= 5 || CART(0x618f + active)) return -1;
+    int facing = RAM[0x55f + active] & 3;
+    for (int i = 0; i < 5; i++) {
+        int direction = i == 0 ? facing : i - 1;
+        if (i > 0 && direction == facing) continue;
+        int id = team_target(active, direction);
+        if (id >= 0 && team_accepts(active, id)) {
+            input.actor = (uint8_t)id;
+            return direction;
         }
     }
-    return best;
+    return -1;
 }
 
 static void end_shortcut(void) {

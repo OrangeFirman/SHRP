@@ -19,6 +19,7 @@
 #include <string.h>
 #include "cartridge.h"
 #include "machine.h"
+#include "persist.h"
 #include "utf8_path.h"
 
 static int failures, checks, diag;
@@ -295,13 +296,52 @@ static void unavailable(const char *place, const State *from, int action, int wa
           "%s in %s: unavailable shortcut changes nothing", names[action], place);
 }
 
+/* --inspect <file.state>: the characters as Team sees them, read-only. */
+static void print_characters(void) {
+    unsigned active = cart_byte(0x6179);
+    printf("active %u, room $4B=%u, mode $51=%u\n", active, ram()[0x4b], ram()[0x51]);
+    printf("id present room plane x  y  face $6296 $6180 $618F $616A $616F\n");
+    for (unsigned id = 0; id < 5; id++)
+        printf("%u%s %02x      %3u  %3u   %3u %3u %u    %02x    %02x    %02x    %02x    %02x\n", id, id == active ? "*" : " ",
+               ram()[0x400 + id], cart_byte(0x61fd + id), cart_byte(0x621b + id),
+               (ram()[0x451 + id] << 4) | (ram()[0x46c + id] >> 4), (ram()[0x4a2 + id] << 4) | (ram()[0x4bd + id] >> 4),
+               ram()[0x55f + id], cart_byte(0x6296 + id), cart_byte(0x6180 + id), cart_byte(0x618f + id),
+               cart_byte(0x616a + id), cart_byte(0x616f + id));
+}
+
+static int inspect(const char *path) {
+    uint8_t *payload;
+    size_t len;
+    char error[256];
+    if (!sh_state_read(path, &payload, &len, error, sizeof(error))) { printf("%s: %s\n", path, error); return 1; }
+    State s = {payload, len};
+    load(&s);
+    print_characters();
+    sh_shortcut(TEAM);
+    int notice = sh_notice();
+    printf("Team shortcut: %s\n", notice ? "refused (notice)" : "accepted");
+    if (!notice) {
+        unsigned before[5];
+        for (unsigned id = 0; id < 5; id++) before[id] = cart_byte(0x6296 + id);
+        for (int f = 0; f < 600; f++) {
+            if (ram()[0xc8] && ram()[0xc9] == 4 && !ram()[0xe7]) tap(128); else frame(0);
+            if (f > 60 && field_idle()) break;
+        }
+        for (unsigned id = 0; id < 5; id++)
+            if (before[id] != cart_byte(0x6296 + id)) printf("character %u: $6296 %02x -> %02x\n", id, before[id], cart_byte(0x6296 + id));
+        print_characters();
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);
-    const char *rom_path = NULL, *ips_path = NULL;
+    const char *rom_path = NULL, *ips_path = NULL, *inspect_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
         else if (!strcmp(argv[i], "--ips") && i + 1 < argc) ips_path = argv[++i];
         else if (!strcmp(argv[i], "--diag")) diag = 1;
+        else if (!strcmp(argv[i], "--inspect") && i + 1 < argc) inspect_path = argv[++i];
     }
     if (!rom_path || !ips_path) { fprintf(stderr, "usage: --rom <file.nes> --ips <SH100.IPS> [--diag]\n"); return 2; }
     size_t rom_len, ips_len;
@@ -310,6 +350,7 @@ int main(int argc, char **argv) {
     char error[256];
     if (!rom || !ips || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) { fprintf(stderr, "Cannot prepare the cartridge.\n"); return 1; }
     if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    if (inspect_path) return inspect(inspect_path);
     for (unsigned f = 1; f <= 6590; f++) sh_machine_frame(opening(f));
     State foyer = save();
     printf("foyer: active %u, room %u\n", cart_byte(0x6179), ram()[0x4b]);
@@ -383,6 +424,45 @@ int main(int argc, char **argv) {
         CHECK(cart_byte(0x616a + 0) == 0xff && cart_byte(0x616f + 0) == leader, "Kazuo follows the leader after Team");
         CHECK(pages >= 2, "the game's Team pages were shown (%d)", pages);
         load(&team);
+    }
+    /* A stranded teammate ($6296 set: not with the party, as after a fall)
+     * beside the leader. The game's Team takes its rescue path ($DBC1)
+     * without the group limit, so the shortcut must offer it too. Built
+     * from the Kazuo scene by setting Kazuo's flag; the leader is also
+     * given a full group, which only the rescue path ignores. */
+    if (!team_notice) {
+        load(&team);
+        unsigned leader = cart_byte(0x6179);
+        sh_machine_poke(0x6296 + 0, 1);
+        State stranded = save();
+        sh_shortcut(TEAM);
+        CHECK(!sh_notice(), "Team offers to rescue a stranded teammate");
+        for (int f = 0; f < 1200; f++) {
+            if (ram()[0xc8] && ram()[0xc9] == 4 && !ram()[0xe7]) tap(128); else frame(0);
+            if (f > 60 && field_idle()) break;
+        }
+        CHECK(cart_byte(0x6296 + 0) == 0, "the rescue brought Kazuo back to the party ($6296 cleared)");
+        load(&stranded);
+        sh_shortcut(TEAM); step(1, 0);
+        int dir = ram()[0x55f + leader];
+        equivalence("rescue beside Kazuo", &stranded, TEAM, dir);
+        load(&team);
+        sh_machine_poke(0x6296 + 0, 1);
+        sh_machine_poke(0x6180 + 0, 1);
+        State refused = save();
+        unavailable("beside Kazuo with $6180 and $6296", &refused, TEAM, 1);
+        load(&team);
+        sh_machine_poke(0x616a + leader, 2);
+        State full = save();
+        unavailable("beside Kazuo with a full group", &full, TEAM, 1);
+        load(&full);
+        sh_machine_poke(0x6296 + 0, 1);
+        State full_rescue = save();
+        sh_shortcut(TEAM);
+        CHECK(!sh_notice(), "a full group can still rescue (no limit on the rescue path)");
+        load(&full_rescue);
+        sh_shortcut(TEAM); step(1, 0);
+        equivalence("rescue with a full group", &full_rescue, TEAM, ram()[0x55f + leader]);
     }
     if (foyer_team) unavailable("foyer", &foyer, TEAM, 1);
     if (hall_team) unavailable("hall", &hall, TEAM, 1);

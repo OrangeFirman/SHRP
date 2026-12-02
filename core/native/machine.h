@@ -15,6 +15,8 @@ uint64_t sh_machine_memory_hash(void);
 double sh_machine_compiled_share(void);
 int sh_machine_battery(uint8_t out[8192]);
 const uint8_t *sh_machine_ram(void);
+/* Tests only: writes CPU RAM ($0000-$07FF) or cartridge RAM ($6000-$7FFF). */
+void sh_machine_poke(unsigned address, uint8_t value);
 /* Machine state in the browser core's format: the NESRecomp state followed by
  * the shortcut state and "SHI1". Save returns a malloc'd buffer the caller
  * frees. Restore changes nothing on failure. */

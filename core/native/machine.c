@@ -91,6 +91,11 @@ double sh_machine_compiled_share(void) {
 int sh_machine_battery(uint8_t out[8192]) { return cyc_nvram_export(0, out, 8192); }
 
 const uint8_t *sh_machine_ram(void) { return cyc_cpu_ram(); }
+/* Tests only: build a situation the scripted routes do not reach. */
+void sh_machine_poke(unsigned address, uint8_t value) {
+    if (address < 0x800) hw.ram[address] = value;
+    else if (address >= 0x6000 && address < 0x8000) hw_cart.wram[address - 0x6000] = value;
+}
 
 int sh_machine_save(uint8_t **out, size_t *len, char *error, size_t error_len) {
     uint8_t *state = NULL;

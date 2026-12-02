@@ -135,6 +135,9 @@ The next frame runs the game's own handler as if the row had been chosen in the 
   - 1–3 (`$DB1D`, `$DB2C`, `$DB35`) show two informational pages.
   - 4 `$DB42` sets `$52=3`.
   - Failures use steps 5 and 6 (`$DB4C`) with a message.
+- **The point faced, `$EE48`:** the leader's 16-bit position (`$0451`/`$046C` X, `$04A2`/`$04BD` Y) plus a per-facing offset from `$EE76`/`$EE7E` (X) and `$EE86`/`$EE8E` (Y): right +8/−8, left −24/−8, down −8/+8, up −8/−24. It stores the point packed as high byte OR low byte in `$1B`/`$1C`.
+- **The lookup, `$EA09`/`$EA24`:** the highest-numbered character other than the leader with `$0400` nonzero and positive, `$618F` clear, a compatible plane (`$621B` XOR not 3), `$61FD` = `$4B`, not already following the leader, and `($046C & $F0) | $0451`, `($04BD & $F0) | $04A2` equal to the point. It does not look at `$6296`.
+- **`$6296+id`, a character not with the party:** set for a teammate who is separated, for example stranded after a fall. Step 0 rescues them through `$DBC1` (clears `$6296`, sets `$061C`, `$0637`, `$629B`) with no group-size check. With `$6180+id` also set it refuses through `$DB59`.
 - **Direct entry:** `$53=3`, `$54=0`. The leader must already face the target, because the game only looks at the facing tile.
 - **Probes**, on the recorded session frame where Kazuo joins Akiko:
   - Without turning first, the game took its own failure path (`$54=5`, then a message). Akiko faced east and Kazuo was north.
@@ -144,7 +147,7 @@ The next frame runs the game's own handler as if the row had been chosen in the 
 
 - **Entry point.** Act at `$D069` while the field would accept Confirm, writing the dispatcher variables above instead of faking Confirm and the row choice. No command window is drawn or closed.
 - **Party.** Use the game's own row rule. Nothing else is needed.
-- **Team.** Decided December 1, 2026: the shortcut turns the leader toward an adjacent eligible character, writing `$055F+leader` and `$0595+leader` as a direction press would, then enters step 0. The target is chosen by the existing rule in `invite_direction()`, which prefers the current facing when two characters are adjacent. The game's own `$EA09` lookup and step 0 still decide whether the invitation succeeds. The equivalence test compares against a menu route that turns with a direction press first.
+- **Team.** Decided December 1, 2026: the shortcut turns the leader toward an adjacent eligible character, writing `$055F+leader` and `$0595+leader` as a direction press would, then enters step 0. `invite_direction()` transcribes `$EE48`, `$EA09`/`$EA24` and step 0's outcome for each facing, current facing first, and turns toward the first direction where Team succeeds. Until December 2, 2026 it approximated this with tile adjacency and skipped `$6296` characters, so it refused to rescue a stranded teammate (owner report); the browser build drove the menu and was not affected. The game's own `$EA09` lookup and step 0 still decide whether the invitation succeeds. The equivalence test compares against a menu route that turns with a direction press first.
 - **Team pages.** Decided December 1, 2026: show the game's two pages, as in the original. The direct Team shortcut leaves steps 1–3 (`$DB1D`, `$DB2C`, `$DB35`) to the game. The `$DB0A` substitution was removed in Phase 5, and the equivalence test needs no exception for these pages.
 - **Equivalence test.** Compare the direct and menu routes at the same frame after the action, excluding:
   - window bookkeeping: `$88`/`$89`, `$8A`–`$8C`, `$BA`–`$C2`, `$0300`–`$0310`, and per-window buffers such as `$62A0`–`$62A4`
@@ -184,6 +187,8 @@ Results (all pass, 311 checks):
 | --- | --- | --- | --- | --- |
 | Foyer | equivalent | equivalent | equivalent | unavailable: notice 1, nothing changes |
 | Main hall (scrolled, vertical mirroring) | equivalent | equivalent | equivalent | unavailable: notice 1, nothing changes |
+| Beside Kazuo, Kazuo stranded (`$6296` set by the test) | | | | equivalent; Kazuo rejoins. Also equivalent with the leader's group full, which the rescue path ignores |
+| Beside Kazuo with `$6180` and `$6296`, or a full group and no rescue | | | | unavailable: notice 1, nothing changes |
 | Beside Kazuo | | | | equivalent: Kazuo joins, the two pages show |
 | Look text waiting | unavailable: notice 4, nothing changes | same | same | same |
 
