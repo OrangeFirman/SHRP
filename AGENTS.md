@@ -307,7 +307,8 @@ Save states carry a format version, a core compatibility identifier, and the pat
   - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
   - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
-  - Open: legal review, the cover art's terms, a clean machine, full disk, unsupported controllers, interrupted saves.
+  - Owner decisions (December 3, 2026): no legal review, because the release ships no game files and no copyrighted art; the cover art is AI-generated, with no author to credit (`docs/art.md`).
+  - Open: a clean machine, full disk, unsupported controllers, interrupted saves.
 
 ## Acceptance criteria
 
