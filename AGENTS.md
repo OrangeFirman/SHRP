@@ -305,7 +305,8 @@ Save states carry a format version, a core compatibility identifier, and the pat
   - Launcher redesign: a dark window with the owner's SHRP cover art (`docs/art.md`), owner-drawn controls and a dark title bar. A player's `cover.png`/`.jpg` replaces the picture. Our own pixel-art icon is in the launcher and in every game the launcher builds.
   - Tests: `tests/launcher.py` 31 of 31, including a damaged patch, an unusable data folder and a missing compiler; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
   - The repository is initialised locally with NESRecomp as a submodule at the pinned revision. Creating the GitHub repository and pushing wait for the owner.
-  - Open: legal review, the license for our own code, the cover art's terms, a clean machine, full disk, unsupported controllers, interrupted saves.
+  - Our own code is MIT (`LICENSE`).
+  - Open: legal review, the cover art's terms, a clean machine, full disk, unsupported controllers, interrupted saves.
 
 ## Acceptance criteria
 
@@ -414,13 +415,13 @@ Defaults, unless the owner changes them:
 - Save states: versioned, as files in the local data directory, multiple named slots
 - Browser player: removed December 1, 2026 (owner decision)
 - First target: Windows 11 x64
+- License for our own code: MIT (owner decision, December 2, 2026). It excludes NESRecomp, other third-party components, the SHRP artwork, the game and the patch (`LICENSE`, scope note). Releases stay free and non-commercial because NESRecomp's license requires it.
 
 Open decisions that need explicit notes first:
 
 - Whether to ship Zig's prebuilt C runtime cache (about 65 s saved on first build, 72 MB) or build it during setup
 - Whether to import browser-era battery saves. Browser save states cannot load natively, because upstream states are raw wasm32 structure layouts.
 - Permission and terms for the English patch
-- The license for this project's own code (launcher, hooks, front end, tools)
 - Which scenes get authored side content first, and whether side regions hold pickups or only atmosphere
 - Whether to build native UI overlays for text-driven menus
 - Visual style and production source for new art

@@ -50,7 +50,7 @@ forbidden = [n for n in lower if n.endswith((".nes", ".ips", ".sav", ".state", "
 check(not forbidden, f"no ROM, patch, save, generated C or compiled game: {forbidden[:5]}")
 for need in ["files/runtime/sh_runtime.a", "files/runtime/main.o", "files/runtime/SDL2.dll", "files/runtime/game.rc",
              "files/recompiler/NESRecomp.exe", "files/toolchain/zig/zig.exe", "files/licenses/NESRecomp-LICENSE.md",
-             "files/licenses/NESRecomp-PERMISSIONS.md", "files/VERSION"]:
+             "files/licenses/NESRecomp-PERMISSIONS.md", "files/licenses/SweetHomeRecomp-LICENSE.txt", "files/VERSION"]:
     check(need in names, f"contains {need}")
 print(f"{archive.name}: {len(names)} files, {archive.stat().st_size / 1e6:.1f} MB")
 
