@@ -1,0 +1,3 @@
+[submodule "upstream/nesrecomp"]
+	path = upstream/nesrecomp
+	url = https://github.com/mstan/nesrecomp.git

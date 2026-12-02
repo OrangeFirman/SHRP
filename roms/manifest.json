@@ -1,0 +1,23 @@
+{
+  "name": "Sweet Home",
+  "sourceFileSha256": "947883862122f0c307e10565103e3380bdc8c0adb7e69bcac51b7a138ca83a3d",
+  "sourcePrgSha256": "2db74ca871480de10026ad58e944d786ea1ffb6507326a522eda0cacaecc18c1",
+  "prgBytes": 262144,
+  "patchSha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
+  "patchedPrgSha256": "014339aa63430b4509b501747d0f8dd9575423a2a3a8fd55edd7aa4a5b9bf91a",
+  "sourceHeader": "4e45531a100022000000000000000000",
+  "runtimeHeader": "4e45531a100022000100000000000000",
+  "mapper": 2,
+  "mapperEvidence": "On the opening route, writes of 0 through 14 to $E000 selected those 16 KiB banks at $8000 while $C000 stayed mapped to bank 15.",
+  "mirroring": "Header claims horizontal. The fixed bank at $F108 also writes $42FE/$42FF to select CIRAM mapping at runtime.",
+  "prgNvramBytes": 8192,
+  "headerReason": "Byte 8 declares one 8 KiB unit. The supplied header sets the battery flag but NESRecomp allocates no RAM for mapper 2 when byte 8 is zero.",
+  "patch": {
+    "name": "Patch 1.00",
+    "author": "Gaijin Productions (Musashi) and Suicidal Translations (Ataru)",
+    "file": "SH100.IPS",
+    "url": "https://www.zophar.net/translations/nes/english/sweet-home.html",
+    "redistribution": "Permission unconfirmed. User supplied."
+  },
+  "nesrecomp": "92b034d4628f10bd157810bd98602e23b289e19e"
+}

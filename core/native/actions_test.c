@@ -1,0 +1,392 @@
+/* Direct-action equivalence tests (Phase 5).
+ *
+ *   sweet-home-actions-test.exe --rom <file.nes> --ips <SH100.IPS> [--diag]
+ *
+ * For each shortcut, from the same saved state, plays:
+ *   direct  the shortcut (core/hooks/field_input.inc enters the game's own
+ *           command at the field poll)
+ *   menu    the original route: Confirm opens the command window, Down to
+ *           the row, Confirm (and for Party, the row in the Party list)
+ * Both then answer the game's pages the same way until the field is idle,
+ * idle to the same frame count, and must hold the same CPU RAM, cartridge RAM
+ * and background, apart from the documented exclusions (symbols/routines.md,
+ * "Equivalence"). --diag prints every differing byte instead of judging.
+ *
+ * Also: no command or Party window opens on the direct route, and a
+ * shortcut that is unavailable changes nothing and reports a notice. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cartridge.h"
+#include "machine.h"
+#include "utf8_path.h"
+
+static int failures, checks, diag;
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+    printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+enum { PARTY = 1, ITEM, TEAM, LOOK };
+static const char *const names[] = {"", "Party", "Item", "Team", "Look"};
+
+static unsigned opening(unsigned f) {   /* the scripted opening route (originally tests/fixtures/opening.mjs) */
+    if (f >= 360 && f < 373) return 16;
+    if (f >= 540 && f < 550) return 1;
+    if (f >= 575 && f <= 6500 && f % 36 < 7) return 128;
+    if (f > 6500 && f < 6507) return 64;
+    if (f >= 6600 && f < 6640) return 8;
+    if (f >= 6680 && f < 6710) return 2;
+    if (f >= 6740 && f < 6746) return 128;
+    if (f >= 6800 && f < 6806) return 4;
+    return 0;
+}
+
+static uint8_t *read_file(const char *path, size_t *len) {
+    FILE *f = sh_fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *data = malloc(size > 0 ? (size_t)size : 1);
+    if (data && fread(data, 1, (size_t)size, f) != (size_t)size) { free(data); data = NULL; }
+    fclose(f);
+    *len = data ? (size_t)size : 0;
+    return data;
+}
+
+/* ---- Driving the machine ---- */
+static unsigned frames;
+static int menu_seen;   /* the command window or the Party list appeared */
+static const uint8_t *ram(void) { return sh_machine_ram(); }
+static uint8_t cart_byte(unsigned addr) { static uint8_t c[8192]; sh_machine_battery(c); return c[addr - 0x6000]; }
+static void frame(unsigned buttons) {
+    const int16_t *pcm;
+    sh_machine_frame(buttons);
+    sh_machine_audio(&pcm);
+    frames++;
+    const uint8_t *r = ram();
+    if (r[0x88] == 1 || (r[0x88] == 4 && r[0xc2] == 6) || (r[0x51] == 4 && r[0x52] < 2)) menu_seen = 1;
+}
+static void step(int n, unsigned mask) { for (int i = 0; i < n; i++) frame(mask); }
+static void tap(unsigned mask) { step(3, mask); step(32, 0); }
+static int field_idle(void) { const uint8_t *r = ram(); return r[0x51] == 2 && !r[0x88] && !r[0xc8]; }
+/* Answers the game's pages and closes the item window until the field stays idle. */
+static int settle(void) {
+    int idle = 0;
+    for (int f = 0; f < 3000; f++) {
+        const uint8_t *r = ram();
+        if (r[0xc8] && r[0xc9] == 4 && !r[0xe7]) { tap(128); idle = 0; continue; }
+        if (r[0x88] == 5 && r[0x8a] && !r[0xc8]) { tap(64); idle = 0; continue; }   /* Item window: Back */
+        frame(0);
+        idle = field_idle() ? idle + 1 : 0;
+        if (idle >= 40) return 1;
+    }
+    return 0;
+}
+static void wait_cursor(int window) {
+    for (int f = 0; f < 300; f++) {
+        const uint8_t *r = ram();
+        if (r[0x88] == window && r[0x8a] && !r[0xc8]) return;
+        frame(0);
+    }
+}
+
+/* The game's Party-list row for the shortcut's target: the next available
+ * ID after the active one, wrapping (field_input.inc next_party_row). */
+static int party_row(void) {
+    unsigned active = cart_byte(0x6179);
+    int first = -1, row = 0;
+    for (unsigned id = 0; id < 5; id++) {
+        if (id == active || cart_byte(0x6296 + id)) continue;
+        if (first < 0) first = row;
+        if (id > active) return row;
+        row++;
+    }
+    return first;
+}
+
+typedef struct { uint8_t *bytes; size_t len; } State;
+static State save(void) { State s; char e[256]; sh_machine_save(&s.bytes, &s.len, e, sizeof(e)); return s; }
+static void load(const State *s) { char e[256]; if (!sh_machine_restore(s->bytes, s->len, e, sizeof(e))) { printf("restore: %s\n", e); exit(1); } }
+
+typedef struct { uint8_t ram[2048], cart[8192], ciram[2048]; uint32_t picture[256 * 240]; unsigned frames; int menu_seen; } Snapshot;
+static void snap(Snapshot *s) {
+    memcpy(s->ram, ram(), 2048);
+    sh_machine_battery(s->cart);
+    memcpy(s->ciram, sh_machine_ciram(), 2048);
+    memcpy(s->picture, sh_machine_argb(), sizeof(s->picture));
+    s->frames = frames;
+    s->menu_seen = menu_seen;
+}
+
+/* Party and Team targets are given as row (Party) or direction (Team). */
+static void route_direct(const State *from, int action, Snapshot *out) {
+    load(from); frames = 0; menu_seen = 0;
+    sh_shortcut((unsigned)action);
+    step(2, 0);
+    CHECK(settle(), "%s direct route settles", names[action]);
+    snap(out);
+}
+/* cancel: the control. The same windows open, stay open "hold" extra frames,
+ * and are cancelled with Back, so nothing is chosen. */
+static void route_menu(const State *from, int action, int arg, int cancel, int hold, Snapshot *out) {
+    static const int rows[] = {0, 0, 1, 3, 4};
+    load(from); frames = 0; menu_seen = 0;
+    if (action == TEAM) tap(arg == 0 ? 1 : arg == 1 ? 2 : arg == 2 ? 4 : 8);   /* turn toward the target */
+    tap(128);
+    wait_cursor(1);
+    for (int i = 0; i < rows[action]; i++) tap(4);
+    if (cancel && action != PARTY) { step(hold, 0); tap(64); }
+    else {
+        tap(128);
+        if (action == PARTY) {
+            wait_cursor(4);
+            for (int i = 0; i < arg; i++) tap(4);
+            if (cancel) step(hold, 0);
+            tap(cancel ? 64 : 128);   /* Back in the Party list returns to the field */
+        }
+    }
+    CHECK(settle(), "%s %s route settles", names[action], cancel ? "control" : "menu");
+    snap(out);
+}
+/* A menu opened and cancelled (held "hold" extra frames), then the direct
+ * shortcut: what pausing the room's animation does to the same action. */
+static void route_paused_direct(const State *from, int action, int hold, Snapshot *out) {
+    load(from); frames = 0; menu_seen = 0;
+    tap(128);
+    wait_cursor(1);
+    step(hold, 0);
+    tap(64);
+    settle();
+    sh_shortcut((unsigned)action);
+    step(2, 0);
+    CHECK(settle(), "%s after a cancelled menu settles", names[action]);
+    snap(out);
+}
+static void route_idle(const State *from, Snapshot *out) {
+    load(from); frames = 0; menu_seen = 0;
+    if (from) frame(0);
+    snap(out);
+}
+static void idle_to(Snapshot *s, unsigned target) {
+    while (frames < target) frame(0);
+    snap(s);
+}
+
+/* Always ignored: the stack page and OAM shadow (scratch), and the request
+ * ring's position and parameters (the menu route queues one request, the
+ * direct route none). */
+static int excluded_ram(unsigned a) { return a >= 0x100 && a < 0x300; }
+static int excluded_cart(unsigned a) { return a == 0x62b0 || a == 0x62b1 || (a >= 0x62ba && a <= 0x62c1); }
+
+/* Every byte where the direct and menu routes differ must also change in one
+ * of two controls, or be excluded above:
+ *   - the same windows opened and cancelled, held open 0-15 extra frames so
+ *     cycling animation counters show up (what the windows themselves leave);
+ *   - a command window opened and cancelled before the direct shortcut, held
+ *     open 0-15 frames (what the menu's pause of the room's animation does to
+ *     the action's result, such as the object state Party copies at $A77C).
+ * The same rule applies to pixels. Nametables must match exactly. */
+#define HOLDS 16
+static uint8_t allow_ram[2048], allow_cart[8192], allow_px[256 * 240];
+
+/* $A77C's object snapshot: 21 tables of 110 room-object slots that Party
+ * fills at the moment of the switch (symbols/routines.md). */
+static int snapshot_table(unsigned a) { return a >= 0x6880 && a < 0x6fce; }
+static int last_ci, last_px_bad;
+static int compare_with(const char *what, const Snapshot *d, const Snapshot *m, int snapshots_ok);
+static int compare(const char *what, const Snapshot *d, const Snapshot *m) { return compare_with(what, d, m, 0); }
+static int compare_with(const char *what, const Snapshot *d, const Snapshot *m, int snapshots_ok) {
+    int bad = 0, allowed = 0;
+    for (unsigned a = 0; a < 2048; a++) {
+        if (d->ram[a] == m->ram[a]) continue;
+        if (excluded_ram(a) || allow_ram[a]) { allowed++; continue; }
+        bad++;
+        printf("  %s ram $%04X direct %02X menu %02X\n", what, a, d->ram[a], m->ram[a]);
+    }
+    for (unsigned a = 0; a < 8192; a++) {
+        if (d->cart[a] == m->cart[a]) continue;
+        if (excluded_cart(0x6000 + a) || allow_cart[a] || (snapshots_ok && snapshot_table(0x6000 + a))) { allowed++; continue; }
+        bad++;
+        printf("  %s cart $%04X direct %02X menu %02X\n", what, 0x6000 + a, d->cart[a], m->cart[a]);
+    }
+    int ci = 0, px = 0, px_bad = 0;
+    for (unsigned a = 0; a < 2048; a++) if (d->ciram[a] != m->ciram[a]) ci++;
+    for (unsigned a = 0; a < 256 * 240; a++)
+        if (d->picture[a] != m->picture[a]) { px++; if (!allow_px[a]) px_bad++; }
+    printf("  %s: %d bytes differ where opening the menus alone changes them; nametables differ in %d bytes; "
+           "%d pixels differ, %d of them where the menus alone change nothing\n", what, allowed, ci, px, px_bad);
+    last_ci = ci;
+    last_px_bad = px_bad;
+    return bad + ci + px_bad;
+}
+
+static void equivalence(const char *place, const State *from, int action, int arg) {
+    static Snapshot d, m, c, i;
+    route_direct(from, action, &d);
+    CHECK(!d.menu_seen, "%s in %s: no command window or Party list on the direct route", names[action], place);
+    route_menu(from, action, arg, 0, 0, &m);
+    CHECK(m.menu_seen, "%s in %s: the menu route used the menu", names[action], place);
+    route_menu(from, action, arg, 1, HOLDS - 1, &c);
+    unsigned target = d.frames > m.frames ? d.frames : m.frames;
+    if (c.frames > target) target = c.frames;
+    target += 30;
+    route_idle(from, &i); idle_to(&i, target);
+    memset(allow_ram, 0, sizeof(allow_ram)); memset(allow_cart, 0, sizeof(allow_cart)); memset(allow_px, 0, sizeof(allow_px));
+    for (int hold = 0; hold < HOLDS; hold++) {
+        route_menu(from, action, arg, 1, hold, &c); idle_to(&c, target);
+        for (unsigned a = 0; a < 2048; a++) allow_ram[a] |= c.ram[a] != i.ram[a];
+        for (unsigned a = 0; a < 8192; a++) allow_cart[a] |= c.cart[a] != i.cart[a];
+        for (unsigned a = 0; a < 256 * 240; a++) allow_px[a] |= c.picture[a] != i.picture[a];
+    }
+    route_direct(from, action, &d); idle_to(&d, target);
+    unsigned paused_target = target + 200;
+    static Snapshot dd, p;
+    route_direct(from, action, &dd); idle_to(&dd, paused_target);
+    for (int hold = 0; hold < HOLDS; hold++) {
+        route_paused_direct(from, action, hold, &p); idle_to(&p, paused_target);
+        for (unsigned a = 0; a < 2048; a++) allow_ram[a] |= p.ram[a] != dd.ram[a];
+        for (unsigned a = 0; a < 8192; a++) allow_cart[a] |= p.cart[a] != dd.cart[a];
+        for (unsigned a = 0; a < 256 * 240; a++) allow_px[a] |= p.picture[a] != dd.picture[a];
+    }
+    route_menu(from, action, arg, 0, 0, &m); idle_to(&m, target);
+    char what[64];
+    snprintf(what, sizeof(what), "%s/%s", place, names[action]);
+    printf("%s: compared at frame %u\n", what, target);
+    if (action != PARTY) {
+        int bad = compare(what, &d, &m);
+        CHECK(bad == 0, "%s: direct and menu routes reach the same state (%d unexplained differences)", what, bad);
+        return;
+    }
+    /* Party: the switch copies the room's objects ($A77C) while the menu route
+     * has them paused by its windows, and the new room is built over the old
+     * window's leftovers. Those copies may differ, and other bytes may differ
+     * only until the player returns: after switching back the same way on both
+     * routes, everything but the copies must match. */
+    int transient = compare_with(what, &d, &m, 1);
+    CHECK(last_ci == 0 && last_px_bad == 0, "%s: the same picture and nametables after the switch", what);
+    load(from);
+    unsigned back = cart_byte(0x6179);
+    static Snapshot d2, m2;
+    route_direct(from, action, &d2); idle_to(&d2, target);
+    sh_choose_actor(back); step(2, 0); settle(); idle_to(&d2, target + 400);
+    route_menu(from, action, arg, 0, 0, &m2); idle_to(&m2, target);
+    sh_choose_actor(back); step(2, 0); settle(); idle_to(&m2, target + 400);
+    CHECK(cart_byte(0x6179) == back, "%s: switched back", what);
+    char again[96];
+    snprintf(again, sizeof(again), "%s, after switching back", what);
+    int bad = compare_with(again, &d2, &m2, 1);
+    printf("  %s: %d bytes outside the copies differed until the room was rebuilt\n", what, transient);
+    CHECK(bad == 0, "%s: after switching back, only the object copies differ (%d other differences)", what, bad);
+}
+
+/* An unavailable shortcut: same state as doing nothing, and a notice. */
+static void unavailable(const char *place, const State *from, int action, int want_notice) {
+    Snapshot a, b;
+    load(from); frames = 0; menu_seen = 0;
+    sh_shortcut((unsigned)action);
+    int notice = 0;
+    for (int i = 0; i < 60; i++) { frame(0); int n = sh_notice(); if (n) notice = n; }
+    snap(&a);
+    load(from); frames = 0;
+    step(60, 0);
+    snap(&b);
+    CHECK(notice == want_notice, "%s in %s: notice %d (got %d)", names[action], place, want_notice, notice);
+    CHECK(!memcmp(a.ram, b.ram, 2048) && !memcmp(a.cart, b.cart, 8192) && !memcmp(a.picture, b.picture, sizeof(a.picture)),
+          "%s in %s: unavailable shortcut changes nothing", names[action], place);
+}
+
+int main(int argc, char **argv) {
+    sh_utf8_argv(&argc, &argv);
+    const char *rom_path = NULL, *ips_path = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
+        else if (!strcmp(argv[i], "--ips") && i + 1 < argc) ips_path = argv[++i];
+        else if (!strcmp(argv[i], "--diag")) diag = 1;
+    }
+    if (!rom_path || !ips_path) { fprintf(stderr, "usage: --rom <file.nes> --ips <SH100.IPS> [--diag]\n"); return 2; }
+    size_t rom_len, ips_len;
+    uint8_t *rom = read_file(rom_path, &rom_len), *ips = read_file(ips_path, &ips_len);
+    static ShCartridge cart;
+    char error[256];
+    if (!rom || !ips || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) { fprintf(stderr, "Cannot prepare the cartridge.\n"); return 1; }
+    if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    for (unsigned f = 1; f <= 6590; f++) sh_machine_frame(opening(f));
+    State foyer = save();
+    printf("foyer: active %u, room %u\n", cart_byte(0x6179), ram()[0x4b]);
+
+    /* The main hall, scrolled, with Asuka (the browser-era session route). */
+    load(&foyer);
+    for (int i = 0; i < 5; i++) tap((unsigned[]){128, 128, 4, 4, 128}[i]);
+    for (int i = 0; i < 8; i++) { tap((unsigned[]){8, 8, 1, 8, 8, 1, 8, 2}[i]); settle(); }
+    for (int i = 0; i < 5; i++) tap((unsigned[]){128, 4, 128, 128, 128}[i]);
+    step(100, 0); settle();
+    tap(2); settle(); tap(2); settle();
+    for (int i = 0; i <= 13; i++) { tap(8); settle(); }
+    State hall = save();
+    printf("hall: active %u, room %u\n", cart_byte(0x6179), ram()[0x4b]);
+    CHECK(ram()[0x4b] == 0 && cart_byte(0x6179) == 3, "reached the main hall as Asuka");
+
+    /* Kazuo beside Akiko, for Team (the session route, by the menu). */
+    load(&foyer);
+    tap(2); settle();
+    State beside = save();
+    printf("beside: active %u, room %u, facing %u\n", cart_byte(0x6179), ram()[0x4b], ram()[0x55f + cart_byte(0x6179)]);
+
+    /* A Team target: cycle through all five characters with the shortcut
+     * (back to Akiko), then step right twice (the browser-era session route). */
+    load(&foyer);
+    for (int i = 0; i < 5; i++) { sh_shortcut(PARTY); step(2, 0); settle(); }
+    tap(1); settle(); tap(1); settle();
+    State team = save();
+    sh_shortcut(TEAM);
+    int team_notice = sh_notice();
+    printf("team: active %u, room %u, Team %s\n", cart_byte(0x6179), ram()[0x4b], team_notice ? "unavailable" : "available");
+    load(&foyer);
+    sh_shortcut(TEAM);
+    int foyer_team = sh_notice();
+    load(&hall);
+    sh_shortcut(TEAM);
+    int hall_team = sh_notice();
+    printf("Team in the foyer: %s; in the hall: %s\n", foyer_team ? "unavailable" : "available", hall_team ? "unavailable" : "available");
+
+    /* Look text waiting: every shortcut is unavailable. */
+    load(&foyer);
+    tap(128); wait_cursor(1); for (int i = 0; i < 4; i++) tap(4); tap(128);
+    for (int f = 0; f < 400 && !(ram()[0xc8] && ram()[0xc9] == 4); f++) frame(0);
+    State text = save();
+
+    load(&foyer);
+    equivalence("foyer", &foyer, PARTY, party_row());
+    equivalence("foyer", &foyer, ITEM, 0);
+    equivalence("foyer", &foyer, LOOK, 0);
+    load(&hall);
+    equivalence("hall", &hall, PARTY, party_row());
+    equivalence("hall", &hall, ITEM, 0);
+    equivalence("hall", &hall, LOOK, 0);
+    for (int a = PARTY; a <= LOOK; a++) unavailable("text", &text, a, 4);
+    CHECK(!team_notice, "Team is available beside Kazuo");
+    if (!team_notice) {
+        /* The direct route writes the facing; the menu route turns with a tap. */
+        load(&team);
+        sh_shortcut(TEAM); step(1, 0);
+        int dir = ram()[0x55f + cart_byte(0x6179)];
+        equivalence("beside Kazuo", &team, TEAM, dir);
+        /* The join itself, and the game's two Team pages on the direct route. */
+        load(&team); frames = 0;
+        unsigned leader = cart_byte(0x6179);
+        sh_shortcut(TEAM);
+        int pages = 0;
+        for (int f = 0; f < 1200 && !(pages && field_idle()); f++) {
+            if (ram()[0xc8] && ram()[0xc9] == 4 && !ram()[0xe7]) { pages++; tap(128); }
+            else frame(0);
+        }
+        CHECK(cart_byte(0x616a + 0) == 0xff && cart_byte(0x616f + 0) == leader, "Kazuo follows the leader after Team");
+        CHECK(pages >= 2, "the game's Team pages were shown (%d)", pages);
+        load(&team);
+    }
+    if (foyer_team) unavailable("foyer", &foyer, TEAM, 1);
+    if (hall_team) unavailable("hall", &hall, TEAM, 1);
+
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

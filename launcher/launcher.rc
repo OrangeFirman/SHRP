@@ -1,0 +1,6 @@
+#include <winuser.h>
+/* The icon (tools/make_icon.py) and the window's picture, the owner's cover
+ * art (art/shrp-cover.jpg, downscaled by tools/make_icon.py). */
+1 ICON "sweet-home.ico"
+2 RCDATA "hero.jpg"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "launcher.manifest"

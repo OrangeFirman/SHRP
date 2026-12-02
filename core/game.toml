@@ -1,0 +1,5 @@
+[game]
+name = "Sweet Home"
+output_prefix = "sweet_home"
+cycle_accurate = true
+cycle_seed_file = "../symbols/opening-seeds.txt"

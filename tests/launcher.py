@@ -1,0 +1,162 @@
+"""Launcher tests (Phase 3), through its command-line mode.
+
+Uses dist/native/SweetHomeRecomp (tools/package_native.py), or the folder
+in SH_PACKAGE (tests/release.py points it at the unpacked zip), and a fresh
+data folder with a non-ASCII name. Takes about two minutes: the first build also
+builds Zig's C runtime into that folder's cache.
+
+    python tests/launcher.py
+"""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = Path(os.environ.get("SH_PACKAGE", ROOT / "dist/native/SweetHomeRecomp"))
+LAUNCHER = PACKAGE / "SweetHomeLauncher.exe"
+FILES = PACKAGE / "files"
+DATA = ROOT / "build/qa" / "launcher-tëst データ"
+rom = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".nes")
+ips = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".ips")
+digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+before = (digest(rom), digest(ips))
+checks = failures = 0
+
+
+def check(cond, what):
+    global checks, failures
+    checks += 1
+    if not cond:
+        failures += 1
+        print("FAIL", what)
+
+
+def run(*args, timeout=600):
+    start = time.perf_counter()
+    p = subprocess.run([str(LAUNCHER), "--cli", "--data-dir", str(DATA), *args], capture_output=True, timeout=timeout)
+    return p.returncode, p.stdout.decode("utf-8", "replace"), time.perf_counter() - start
+
+
+def builds():
+    return sorted(p.name for p in (DATA / "builds").iterdir() if p.is_dir())
+
+
+def leftovers():
+    return [p for p in DATA.rglob("input.nes")]
+
+
+if DATA.exists():
+    shutil.rmtree(DATA)
+
+# First build from the project folder, in a fresh data folder.
+code, out, seconds = run("--folder", str(ROOT), "--no-launch")
+check(code == 0 and "The game is built." in out, "first build: " + out)
+check("Preparing the compiler (first time only" in out, "first build prepares Zig's C runtime")
+first = builds()
+check(len(first) == 1 and len(first[0]) == 16, f"one installed build: {first}")
+print(f"First build: {seconds:.1f} s")
+
+# Cached launch: remembered files, no rebuild.
+code, out, seconds = run("--no-launch")
+check(code == 0 and "Using the existing build." in out, "cached launch: " + out)
+check(seconds < 5, f"cached launch took {seconds:.1f} s")
+print(f"Cached launch: {seconds * 1000:.0f} ms")
+
+# Wrong inputs are refused before any build work.
+code, out, _ = run("--rom", str(ips), "--ips", str(ips), "--no-launch")
+check(code == 1 and "Unsupported source PRG" in out, "wrong ROM: " + out)
+code, out, _ = run("--rom", str(rom), "--ips", str(rom), "--no-launch")
+check(code == 1 and "Unsupported IPS" in out and "Zophar" in out, "wrong IPS: " + out)
+code, out, _ = run("--folder", str(ROOT / "docs"), "--no-launch")
+check(code == 1 and "No supported Sweet Home ROM" in out, "folder without files: " + out)
+check(builds() == first, "refusals left the build alone")
+code, out, _ = run("--rom", str(rom), "--ips", str(ips), "--no-launch")
+check(code == 0 and "Using the existing build." in out, "valid files again: " + out)
+
+# Any change to what a build is made from changes the key and rebuilds.
+toml = FILES / "recompiler/game.toml"
+original = toml.read_bytes()
+try:
+    toml.write_bytes(original + b"\n# cache key test\n")
+    code, out, seconds = run("--no-launch")
+    check(code == 0 and "The game is built." in out and "Preparing the compiler" not in out, "key change rebuild: " + out)
+    second = builds()
+    check(len(second) == 1 and second != first, f"stale build removed: {second}")
+    print(f"Rebuild after a key change (warm compiler): {seconds:.1f} s")
+finally:
+    toml.write_bytes(original)
+code, out, _ = run("--no-launch")
+check(code == 0 and "The game is built." in out and builds() == first, "restoring the file restores the original key")
+
+# A build killed mid-compile leaves the installed build usable.
+proc = subprocess.Popen([str(LAUNCHER), "--cli", "--data-dir", str(DATA), "--rebuild", "--no-launch"],
+                        stdout=subprocess.PIPE)
+seen = b""
+while b"Compiling the game" not in seen:
+    line = proc.stdout.readline()
+    if not line:
+        break
+    seen += line
+proc.kill()
+proc.wait()
+time.sleep(1)
+zigs = subprocess.run(["tasklist", "/FI", "IMAGENAME eq zig.exe"], capture_output=True, text=True).stdout
+check("zig.exe" not in zigs, "compiler processes ended with the launcher")
+staging = [p for p in (DATA / "builds").iterdir() if p.name.startswith("staging-")]
+check(len(staging) == 1, f"the interrupted build left its staging folder: {staging}")
+check(builds().count(first[0]) == 1, "installed build survived the interruption")
+(DATA / "builds" / "staging-1-2" / "gen").mkdir(parents=True)
+(DATA / "builds" / "staging-1-2" / "gen" / "input.nes").write_bytes(b"leftover")
+code, out, _ = run("--no-launch")
+check(code == 0 and "Using the existing build." in out, "after interruption: " + out)
+check(not [p for p in (DATA / "builds").iterdir() if p.name.startswith("staging-")], "leftovers removed at start")
+check(not leftovers(), f"no temporary cartridge remains: {leftovers()}")
+
+# Launch the game, then end it.
+code, out, _ = run()
+check(code == 0 and "Starting Sweet Home." in out, "launch: " + out)
+time.sleep(3)
+games = subprocess.run(["tasklist", "/FI", "IMAGENAME eq sweet-home.exe"], capture_output=True, text=True).stdout
+check("sweet-home.exe" in games, "the game process is running")
+subprocess.run(["taskkill", "/IM", "sweet-home.exe", "/F"], capture_output=True)
+
+# Refusals: a damaged patch, an unusable data folder, a missing compiler.
+QA = ROOT / "build/qa"
+QA.mkdir(parents=True, exist_ok=True)
+bad_ips = QA / "damaged.ips"
+bad_ips.write_bytes(ips.read_bytes()[:-200])
+code, out, _ = run("--rom", str(rom), "--ips", str(bad_ips), "--no-launch")
+check(code == 1 and "patch" in out.lower(), "damaged patch refused: " + out)
+code, out, _ = run("--folder", str(ROOT), "--no-launch")   # remember the good files again
+check(code == 0, "good files again: " + out)
+blocker = QA / "not-a-folder.txt"
+blocker.write_text("x")
+p = subprocess.run([str(LAUNCHER), "--cli", "--data-dir", str(blocker / "data"), "--no-launch"], capture_output=True, timeout=60)
+check(p.returncode == 1 and b"Cannot create" in p.stdout, "unusable data folder: " + p.stdout.decode("utf-8", "replace"))
+zig = FILES / "toolchain/zig"
+hidden = FILES / "toolchain/zig-hidden"
+os.rename(zig, hidden)   # renames the folder, or the junction itself in a development package
+try:
+    code, out, _ = run("--rebuild", "--no-launch")
+    check(code == 3 and "bundled compiler is missing" in out, "missing compiler: " + out)
+finally:
+    os.rename(hidden, zig)
+check(builds() == first, "the refused rebuild kept the installed build")
+
+# Clear cache and forget files keep the saves.
+(DATA / "battery" / "keep.sav").write_bytes(b"x" * 8192)
+(DATA / "states" / "keep.state").write_bytes(b"state")
+code, out, _ = run("--clear-cache", "--forget")
+check(code == 0 and not builds() and not any((DATA / "zig-cache").iterdir()), "cache cleared")
+check(not (DATA / "launcher.ini").exists(), "files forgotten")
+check((DATA / "battery" / "keep.sav").exists() and (DATA / "states" / "keep.state").exists(), "saves kept")
+code, out, _ = run("--no-launch")
+check(code == 1 and "Choose your Sweet Home ROM" in out, "nothing remembered: " + out)
+
+check((digest(rom), digest(ips)) == before, "source files unchanged")
+print(f"{checks - failures} of {checks} launcher checks passed.")
+sys.exit(1 if failures else 0)

@@ -1,0 +1,19 @@
+# Local build output and toolchains (fetched by tools/, never committed)
+/build/
+/dist/
+/upstream/zig/
+/core/generated/
+
+# Game files stay on the owner's machine: never commit ROMs, patches,
+# patched ROMs, saves or states.
+*.nes
+*.NES
+*.fds
+*.ips
+*.IPS
+*.sav
+*.state
+
+__pycache__/
+*.pyc
+.claude/settings.local.json

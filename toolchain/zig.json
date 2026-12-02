@@ -1,0 +1,13 @@
+{
+  "name": "Zig",
+  "version": "0.17.1",
+  "released": "2026-11-02",
+  "url": "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+  "sha256": "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+  "archiveBytes": 100343666,
+  "extractedBytesApprox": 378000000,
+  "directory": "zig-x86_64-windows-0.17.1",
+  "target": "x86_64-windows-gnu",
+  "license": "MIT (Zig). The bundled clang, lld and MinGW-w64 runtime carry their own licenses; record them in docs/third-party.md before release.",
+  "source": "Hash from https://ziglang.org/download/index.json, checked against the downloaded archive on 2026-12-01."
+}

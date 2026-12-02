@@ -1,0 +1,3 @@
+/* The game window's icon (sweet-home.ico, tools/make_icon.py). Shipped in
+ * runtime\ and linked into the game the launcher builds; SDL picks up ID 1. */
+1 ICON "sweet-home.ico"

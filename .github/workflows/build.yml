@@ -1,0 +1,52 @@
+# Builds what a release ships and the release zip, without any game files:
+# the runtime, launcher, generator and the bundled Zig. The game itself is
+# only ever built on a player's machine from their own ROM and patch.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Only the submodules the build uses (NESRecomp and two of its cores).
+      - name: NESRecomp
+        shell: bash
+        run: |
+          git submodule update --init upstream/nesrecomp
+          git -C upstream/nesrecomp submodule update --init \
+            external/shared-cores/recomp-mod-core external/shared-cores/recomp-persistence-core
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cache Zig
+        uses: actions/cache@v4
+        with:
+          path: upstream/zig
+          key: zig-${{ hashFiles('toolchain/zig.json') }}
+
+      - name: Fetch and verify Zig
+        run: python tools/fetch_zig.py
+
+      - name: Build the shipped parts
+        run: python tools/build_zig.py --runtime-only
+
+      - name: Package the release zip
+        run: python tools/package_native.py --zip
+
+      - name: Check the release zip
+        run: python tests/release.py --quick
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SweetHomeRecomp-win64
+          path: |
+            dist/native/SweetHomeRecomp-*-win64.zip
+            dist/native/SweetHomeRecomp-*-win64.zip.sha256
