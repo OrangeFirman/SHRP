@@ -304,8 +304,9 @@ Save states carry a format version, a core compatibility identifier, and the pat
   - Release layout and zip as required: `tools/package_native.py --zip` writes `SweetHomeRecomp-<VERSION>-win64.zip` with the launcher, README and `files\` at its root. `tools/build_zig.py --runtime-only` and `tools/fetch_zig.py` build it without a ROM; CI does that on every push.
   - Launcher redesign: a dark window with the owner's SHRP cover art (`docs/art.md`), owner-drawn controls and a dark title bar. A player's `cover.png`/`.jpg` replaces the picture. Our own pixel-art icon is in the launcher and in every game the launcher builds.
   - Tests: `tests/launcher.py` 31 of 31, including a damaged patch, an unusable data folder and a missing compiler; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
-  - The repository is initialised locally with NESRecomp as a submodule at the pinned revision. Creating the GitHub repository and pushing wait for the owner.
+  - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
+  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
   - Open: legal review, the cover art's terms, a clean machine, full disk, unsupported controllers, interrupted saves.
 
 ## Acceptance criteria
@@ -404,7 +405,7 @@ Defaults, unless the owner changes them:
 - Runtime: native Windows executable, recompiled locally from the user's files and cached
 - Launcher: native, with a bundled compiler (Zig 0.17.1) and no developer tools required on the user's machine
 - Launcher and game: two executables. The prebuilt launcher builds the game executable into the cache and starts it. The game must be built locally, so it cannot be the shipped program.
-- Distribution: build-locally. The release ships no game-derived code. Legal review is still required before public release.
+- Distribution: build-locally. The release ships no game-derived code. Version 0.1.0 was published without legal review (owner decision, December 3, 2026); getting one is still advised.
 - Shortcuts: direct calls into the game's routines, verified against the menu path
 - Team shortcut: turns the leader toward an adjacent eligible character before inviting (owner decision, December 1, 2026). The game only checks the tile the leader faces. Turning writes the facing (`$055F`/`$0595`) that a direction press would, then the game's own Team step runs. The game's two Team pages are shown, as in the original (owner decision, December 1, 2026). Done in Phase 5.
 - Settings: runtime-drawn in-game menu, fully usable with a gamepad

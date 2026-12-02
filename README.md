@@ -62,4 +62,6 @@ Tests are listed in [docs/verification.md](docs/verification.md).
 
 ## Licences and status
 
-This is an unofficial, free, non-commercial project, and it is still in development. NESRecomp is licensed under PolyForm Noncommercial 1.0.0; see [third-party notices](docs/third-party.md). The English patch belongs to its authors ([translation notes](docs/translation.md)). This project's own code is under the [MIT License](LICENSE); NESRecomp, the other bundled components and the SHRP artwork keep their own terms (see the scope note in the license). Legal review is pending before any public release.
+Downloads are on the [releases page](https://github.com/OrangeFirman/SHRP/releases).
+
+This is an unofficial, free, non-commercial project, and it is still in development. NESRecomp is licensed under PolyForm Noncommercial 1.0.0; see [third-party notices](docs/third-party.md). The English patch belongs to its authors ([translation notes](docs/translation.md)). This project's own code is under the [MIT License](LICENSE); NESRecomp, the other bundled components and the SHRP artwork keep their own terms (see the scope note in the license). Version 0.1.0 was released without a legal review of the build-locally model (owner decision, December 3, 2026).
