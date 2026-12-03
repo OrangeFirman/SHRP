@@ -110,10 +110,17 @@ static void battery_sync(void) {
     } else fe_notice(error);
 }
 
+static void saves_sync(void) {
+    battery_sync();
+    fe_map_sync();
+}
+
 /* ---- Save slots ---- */
 
-#define META_MAGIC "SHMETA1"
-#define META_BYTES (8 + 8 + 1 + 1 + 8 + 64 * 60 * 4)
+/* SHMETA1 slots predate the map; SHMETA2 adds the map's visited record. */
+#define META_MAGIC "SHMETA2"
+#define META_V1_BYTES (8 + 8 + 1 + 1 + 8 + 64 * 60 * 4)
+#define META_BYTES (META_V1_BYTES + FE_MAP_RECORD)
 
 const char *fe_slot_name(int slot, char *out, size_t len) {
     if (slot == 0) snprintf(out, len, "Quick");
@@ -173,7 +180,7 @@ void fe_slots_refresh(void) {
         static uint8_t meta[META_BYTES];
         size_t got = fread(meta, 1, sizeof(meta), f);
         fclose(f);
-        if (got != sizeof(meta) || memcmp(meta, META_MAGIC, 8)) continue;
+        if (!(got == sizeof(meta) && !memcmp(meta, META_MAGIC, 8)) && !(got == META_V1_BYTES && !memcmp(meta, "SHMETA1", 8))) continue;
         time_t when = 0;
         for (int i = 7; i >= 0; i--) when = (when << 8) | meta[8 + i];
         struct tm *tm = fe_test_clock ? gmtime(&when) : localtime(&when);
@@ -225,6 +232,7 @@ int fe_slot_save(int slot, char *message, size_t message_len) {
             uint32_t v = 0xff000000u | ((r / 16) << 16) | ((g / 16) << 8) | (b / 16);
             memcpy(&thumb[y * 64 + x], &v, 4);
         }
+    fe_map_record_get(meta + META_V1_BYTES);
     slot_file(slot, "meta", path, sizeof(path));
     if (recomp_atomic_file_store(path, meta, sizeof(meta)) != 1)
         snprintf(message, message_len, "Saved to %s. Its preview could not be written.", name);
@@ -234,6 +242,20 @@ int fe_slot_save(int slot, char *message, size_t message_len) {
 }
 
 static unsigned raw_buttons(void);
+
+/* The map record a slot was saved with. 0 for a slot from before the map. */
+static int slot_record(int slot, uint8_t out[FE_MAP_RECORD]) {
+    char path[1200];
+    static uint8_t meta[META_BYTES];
+    slot_file(slot, "meta", path, sizeof(path));
+    FILE *f = sh_fopen(path, "rb");
+    if (!f) return 0;
+    size_t got = fread(meta, 1, sizeof(meta), f);
+    fclose(f);
+    if (got != sizeof(meta) || memcmp(meta, META_MAGIC, 8)) return 0;
+    memcpy(out, meta + META_V1_BYTES, FE_MAP_RECORD);
+    return 1;
+}
 
 int fe_slot_load(int slot, char *message, size_t message_len) {
     char path[1200], name[16], error[300];
@@ -249,26 +271,52 @@ int fe_slot_load(int slot, char *message, size_t message_len) {
     int ok = sh_machine_restore(state, len, error, sizeof(error));
     free(state);
     if (!ok) { snprintf(message, message_len, "%s: %s", name, error); return 0; }
+    uint8_t record[FE_MAP_RECORD];
+    fe_map_record_set(slot_record(slot, record) ? record : NULL);
     st.suppress = raw_buttons();
     st.confirm_pulse = 0;
     st.last_room = -1;
     st.requests |= FE_REQ_AUDIO_RESET;
-    battery_sync();
+    saves_sync();
     snprintf(message, message_len, "Loaded %s.", name);
     return 1;
 }
 
 /* ---- Menu open and close ---- */
 
+static void close_map(void);
+
 static void open_menu(void) {
     if (fe_menu_visible()) return;
+    if (fe_map_visible()) close_map();
     fe_menu_show(st.now);
     fe_ui_sound(UI_OPEN);
     st.confirm_pulse = 0;
     st.nav_held = -1;
     st.requests |= FE_REQ_AUDIO_RESET;
-    battery_sync();
+    saves_sync();
 }
+
+/* The map replaces plain pause: it freezes the game the same way. */
+static void open_map(void) {
+    fe_map_show();
+    fe.paused = 1;
+    fe_ui_sound(UI_OPEN);
+    st.nav_held = -1;
+    st.requests |= FE_REQ_AUDIO_RESET;
+    saves_sync();
+}
+
+static void close_map(void) {
+    fe_map_hide();
+    fe.paused = 0;
+    fe_ui_sound(UI_CLOSE);
+    st.suppress = raw_buttons();
+    st.nav_held = -1;
+    st.requests |= FE_REQ_AUDIO_RESET;
+}
+
+int fe_map_open(void) { return fe_map_visible(); }
 
 void fe_close_menu(void) {
     fe_menu_hide();
@@ -343,7 +391,7 @@ static void game_action(int a) {
     char message[300];
     switch (a) {
     case ACT_MENU: open_menu(); return;
-    case ACT_PAUSE: fe.paused = !fe.paused; st.suppress = raw_buttons(); st.requests |= FE_REQ_AUDIO_RESET; return;
+    case ACT_PAUSE: if (fe_map_visible()) close_map(); else open_map(); return;
     case ACT_QUICK_SAVE: fe_slot_save(0, message, sizeof(message)); fe_notice(message); return;
     case ACT_QUICK_LOAD: fe_slot_load(0, message, sizeof(message)); fe_notice(message); return;
     case ACT_FAST_FORWARD: if (fe.s.ff_toggle) st.ff_on = !st.ff_on; return;
@@ -437,6 +485,15 @@ void fe_key(int sc, int down, int repeat) {
         fe_menu_nav(nav);
         return;
     }
+    if (fe_map_visible()) {
+        int nav = key_nav(sc);
+        if (repeat && !(nav >= NAV_UP && nav <= NAV_RIGHT)) return;
+        if (key_bound(ACT_PAUSE, sc)) { close_map(); return; }
+        if (sc == 41 || key_bound(ACT_MENU, sc)) { open_menu(); return; }
+        if (nav == NAV_BACK || nav == NAV_CONFIRM) close_map();
+        else if (nav >= 0) fe_map_nav(nav);
+        return;
+    }
     if (repeat) return;
     if (sc == 41) { open_menu(); return; }   /* Escape always opens the menu */
     st.press_pad = 0; st.press_code = sc;
@@ -451,6 +508,17 @@ static void pad_press(int b) {
         if (nav < 0) return;
         fe_menu_nav(nav);
         if (nav <= NAV_RIGHT) { st.nav_held = nav; st.nav_next = st.now + 350; }
+        return;
+    }
+    if (fe_map_visible()) {
+        if (b == fe.s.bind[ACT_PAUSE].pad) { close_map(); return; }
+        if (b == fe.s.bind[ACT_MENU].pad) { open_menu(); return; }
+        int nav = pad_nav(b);
+        if (nav == NAV_BACK || nav == NAV_CONFIRM || nav == NAV_CLOSE) close_map();
+        else if (nav >= 0) {
+            fe_map_nav(nav);
+            if (nav <= NAV_RIGHT) { st.nav_held = nav; st.nav_next = st.now + 350; }
+        }
         return;
     }
     if (st.wheel_open) {
@@ -504,9 +572,12 @@ void fe_pad_axis(int axis, int value) {
         return;
     }
     fe.last_pad = 1;
-    if (fe_menu_visible() && !fe_menu_capturing()) {
+    if ((fe_menu_visible() && !fe_menu_capturing()) || fe_map_visible()) {
         for (int i = 0; i < 4; i++)
-            if (fresh & nes_dirs[i]) { fe_menu_nav(NAV_UP + i); st.nav_held = i; st.nav_next = st.now + 350; break; }
+            if (fresh & nes_dirs[i]) {
+                if (fe_menu_visible()) fe_menu_nav(NAV_UP + i); else fe_map_nav(NAV_UP + i);
+                st.nav_held = i; st.nav_next = st.now + 350; break;
+            }
     }
 }
 
@@ -528,7 +599,7 @@ void fe_focus(int focused) {
     st.nav_held = -1;
     if (st.wheel_open) wheel_close();
     st.sw_held = 0;
-    if (fe.s.focus_pause && !fe_menu_visible()) open_menu();
+    if (fe.s.focus_pause && !fe_menu_visible() && !fe_map_visible()) open_menu();
 }
 
 void fe_update(double now_ms) {
@@ -544,10 +615,12 @@ void fe_update(double now_ms) {
     }
     if (st.notice_fresh) { st.notice_until = now_ms + (strlen(st.notice) > 40 ? 4500 : 2600); st.notice_fresh = 0; }
     fe_menu_update(now_ms);
-    if (fe_menu_visible() && st.nav_held >= 0 && now_ms >= st.nav_next) {
+    if ((fe_menu_visible() || fe_map_visible()) && st.nav_held >= 0 && now_ms >= st.nav_next) {
         int still = st.pad[FE_PAD_UP + st.nav_held] || (st.stick & nes_dirs[st.nav_held]);
-        if (still) { fe_menu_nav(NAV_UP + st.nav_held); st.nav_next = now_ms + 90; }
-        else st.nav_held = -1;
+        if (still) {
+            if (fe_menu_visible()) fe_menu_nav(NAV_UP + st.nav_held); else fe_map_nav(NAV_UP + st.nav_held);
+            st.nav_next = now_ms + (fe_menu_visible() ? 90 : 150);
+        } else st.nav_held = -1;
     }
 }
 
@@ -586,7 +659,8 @@ void fe_frame(void) {
     int gain = fe.s.mute || fe_speed() > 1 ? 0 : fe.s.volume;   /* fast-forward is silent, as in the browser */
     for (size_t i = 0; i < n && i < 2048; i++) st.audio[i] = (int16_t)(pcm[i] * gain / 10);
     st.audio_n = n < 2048 ? n : 2048;
-    if (++st.frames % 30 == 0) battery_sync();
+    fe_map_after_frame();
+    if (++st.frames % 30 == 0) saves_sync();
     switch (sh_notice()) {
     case 1: fe_notice("No adjacent character can join this group."); break;
     case 2: fe_notice("No other character is available."); break;
@@ -780,28 +854,6 @@ static void draw_notice(FeCanvas *c) {
     for (int i = 0; i < count; i++) fe_text(c, x + 12, y + 12 + 16 * i, lines[i], fe_color(C_WHITE));
 }
 
-static void draw_paused(FeCanvas *c) {
-    fe_blend(c, 0, 0, c->w, c->h, 0x66000000u);
-    int w = 96, h = 32, x = (c->w - w) / 2, y = (c->h - h) / 2 - 16;
-    fe_window(c, x, y, w, h);
-    fe_text(c, x + (w - fe_text_width("Paused")) / 2, y + 12, "Paused", fe_color(C_WHITE));
-    /* Hints: resume and menu, for the last device. */
-    int pad = fe.last_pad, fam = fe_family();
-    int resume = pad ? fe.s.bind[ACT_PAUSE].pad : fe.s.bind[ACT_PAUSE].key[0];
-    int menu = pad ? fe.s.bind[ACT_MENU].pad : 41;
-    int total = 0;
-    if (pad ? resume >= 0 : resume > 0) total += fe_input_glyph_width(pad, resume, fam) + 4 + fe_text_width("Resume") + 14;
-    total += fe_input_glyph_width(pad, menu, fam) + 4 + fe_text_width("Menu");
-    int hx = (c->w - total) / 2, hy = c->h - 15;
-    fe_blend(c, 0, c->h - 18, c->w, 18, 0xd0000000u);
-    if (pad ? resume >= 0 : resume > 0) {
-        hx += fe_input_glyph(c, hx, hy, pad, resume, fam) + 4;
-        hx += fe_text(c, hx, hy + 2, "Resume", fe_color(C_WHITE)) + 14;
-    }
-    hx += fe_input_glyph(c, hx, hy, pad, menu, fam) + 4;
-    fe_text(c, hx, hy + 2, "Menu", fe_color(C_WHITE));
-}
-
 int fe_current_scene(void) { return fe_scene(sh_machine_ram()); }
 
 int fe_panel_rect(int element, int *x, int *y, int *w, int *h) {
@@ -833,19 +885,30 @@ const uint32_t *fe_hud(const FeLayout *l) {
     for (int i = 0; i < scene->rule_count; i++) {
         const LayoutRule *r = &scene->rules[i];
         if (r->element == EL_HINTS && !fe.s.control_hints) continue;
-        int pw = FE_PANEL_W, ph = r->element == EL_LIFE ? fe_life_height() : r->element == EL_TOOL ? fe_tool_height() : fe_hints_height();
+        if (r->element == EL_MAP && (!fe.s.map_panel || !fe_map_panel_available())) continue;
+        int pw = FE_PANEL_W, ph = r->element == EL_LIFE ? fe_life_height() : r->element == EL_TOOL ? fe_tool_height()
+                                 : r->element == EL_MAP ? fe_map_panel_height() : fe_hints_height();
         if (ph > h - 16) ph = (h - 16) & ~7;
         int left = r->anchor == ANCHOR_LEFT_CENTER || r->anchor == ANCHOR_LEFT_TOP || r->anchor == ANCHOR_LEFT_BOTTOM;
         int x = left ? safe0 + r->margin : safe1 - r->margin - pw;
         int top = (l->game_y - l->hud_y) / u, bottom = (l->game_y + l->game_h - l->hud_y) / u;
+        /* The map sits under Tool: it takes the room left down to the
+         * window's foot, at most its full height, and gives way below 64. */
+        if (r->element == EL_MAP && st.panel_on[EL_TOOL]) {
+            int room = h - 8 - ((st.panel_rect[EL_TOOL][1] - l->hud_y + st.panel_rect[EL_TOOL][3]) / u + 8);
+            if (room < ph) ph = room & ~7;
+            if (ph < 64) continue;
+        }
         int y = r->anchor == ANCHOR_LEFT_TOP || r->anchor == ANCHOR_RIGHT_TOP ? top
-              : r->anchor == ANCHOR_LEFT_BOTTOM || r->anchor == ANCHOR_RIGHT_BOTTOM ? bottom - ph : mid - ph / 2;
+              : r->anchor == ANCHOR_LEFT_BOTTOM || r->anchor == ANCHOR_RIGHT_BOTTOM ? bottom - ph
+              : r->anchor == ANCHOR_RIGHT_FOOT ? h - 8 - ph : mid - ph / 2;
         if (y < 8) y = 8;
         if (y + ph > h - 8) y = h - 8 - ph;
         /* Below Life only when it clears it; otherwise the hints give way. */
         if (r->element == EL_HINTS && st.panel_on[EL_LIFE] && y < (st.panel_rect[EL_LIFE][1] - l->hud_y) / u + fe_life_height() + 8) continue;
         if (r->element == EL_LIFE) fe_draw_life(&c, x, y);
         else if (r->element == EL_TOOL) fe_draw_tool(&c, x, y, ph);
+        else if (r->element == EL_MAP) fe_draw_map_panel(&c, x, y, pw, ph, st.now);
         else fe_draw_hints(&c, x, y);
         st.panel_on[r->element] = 1;
         st.panel_rect[r->element][0] = l->hud_x + x * u; st.panel_rect[r->element][1] = l->hud_y + y * u;
@@ -858,7 +921,7 @@ const uint32_t *fe_hud(const FeLayout *l) {
 const uint32_t *fe_overlay(const FeLayout *l) {
     int w = l->canvas_w, h = l->canvas_h;
     int menu = fe_menu_visible(), notice = st.notice[0] && st.now < st.notice_until;
-    if (!menu && !fe.paused && !notice && !st.wheel_open) return NULL;
+    if (!menu && !fe_map_visible() && !notice && !st.wheel_open) return NULL;
     if (w != st.overlay_w || h != st.overlay_h || !st.overlay) {
         free(st.overlay);
         st.overlay = malloc((size_t)w * h * 4);
@@ -870,7 +933,7 @@ const uint32_t *fe_overlay(const FeLayout *l) {
     fe_canvas_from(&c, st.overlay, w, h);
     if (menu) fe_menu_draw(&c, st.now);
     else if (st.wheel_open) fe_draw_wheel(&c, st.wheel_sel, st.wheel_mask, sh_active_actor());
-    else if (fe.paused) draw_paused(&c);
+    else if (fe_map_visible()) fe_map_draw(&c, st.now);
     if (!menu) draw_notice(&c);
     return st.overlay;
 }
@@ -936,6 +999,15 @@ int fe_init(const FeConfig *cfg, char *error, size_t error_len) {
     if (!cfg->image || cfg->image_len < 16 + 262144) { snprintf(error, error_len, "The front end needs the patched cartridge."); return 0; }
     fe_font_load(cfg->image, cfg->image_len);
     fe_items_load(cfg->image, cfg->image_len);
+    fe_map_load(cfg->image, cfg->image_len);
+    if (st.battery_path[0]) {   /* <hash>.sav -> <hash>.map */
+        char map_path[1100];
+        snprintf(map_path, sizeof(map_path), "%s", st.battery_path);
+        char *dot = strrchr(map_path, '.');
+        if (dot && !strcmp(dot, ".sav")) strcpy(dot, ".map");
+        else snprintf(map_path, sizeof(map_path), "%s.map", st.battery_path);
+        fe_map_record_open(map_path);
+    } else fe_map_record_open(NULL);
     char message[200];
     fe_settings_load(fe.settings_path, &fe.s, message, sizeof(message));
     if (message[0]) fe_notice(message);
@@ -946,7 +1018,7 @@ int fe_init(const FeConfig *cfg, char *error, size_t error_len) {
 }
 
 void fe_shutdown(void) {
-    battery_sync();
+    saves_sync();
     free(st.overlay);
     st.overlay = NULL;
     free(st.hud);

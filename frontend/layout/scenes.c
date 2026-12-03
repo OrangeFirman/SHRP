@@ -6,10 +6,12 @@
 
 static const SceneLayout scenes[SCENE_COUNT] = {
     [SCENE_UNCLASSIFIED] = {"unclassified", "title, narration, cutscenes and anything not listed", 0, {{0}}},
-    [SCENE_FIELD] = {"field", "game mode 2; foyer and main hall captures", 3, {
-        {EL_LIFE, ANCHOR_LEFT_TOP, 8, 1}, {EL_TOOL, ANCHOR_RIGHT_TOP, 8, 1}, {EL_HINTS, ANCHOR_LEFT_BOTTOM, 8, 1}}},
-    [SCENE_FIELD_WINDOW] = {"field-window", "game mode 4 with a window or text waiting; command list, Look, Life", 3, {
-        {EL_LIFE, ANCHOR_LEFT_TOP, 8, 1}, {EL_TOOL, ANCHOR_RIGHT_TOP, 8, 1}, {EL_HINTS, ANCHOR_LEFT_BOTTOM, 8, 1}}},
+    [SCENE_FIELD] = {"field", "game mode 2; foyer and main hall captures", 4, {
+        {EL_LIFE, ANCHOR_LEFT_TOP, 8, 1}, {EL_TOOL, ANCHOR_RIGHT_TOP, 8, 1}, {EL_HINTS, ANCHOR_LEFT_BOTTOM, 8, 1},
+        {EL_MAP, ANCHOR_RIGHT_FOOT, 8, 1}}},
+    [SCENE_FIELD_WINDOW] = {"field-window", "game mode 4 with a window or text waiting; command list, Look, Life", 4, {
+        {EL_LIFE, ANCHOR_LEFT_TOP, 8, 1}, {EL_TOOL, ANCHOR_RIGHT_TOP, 8, 1}, {EL_HINTS, ANCHOR_LEFT_BOTTOM, 8, 1},
+        {EL_MAP, ANCHOR_RIGHT_FOOT, 8, 1}}},
     [SCENE_BATTLE] = {"battle", "game mode 10; combat commands", 3, {
         {EL_LIFE, ANCHOR_LEFT_TOP, 8, 1}, {EL_TOOL, ANCHOR_RIGHT_TOP, 8, 1}, {EL_HINTS, ANCHOR_LEFT_BOTTOM, 8, 1}}},
 };

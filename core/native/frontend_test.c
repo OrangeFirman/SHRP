@@ -18,6 +18,7 @@
 #include "recomp_mod/sha256.h"
 #include "../../frontend/fe.h"
 #include "../../frontend/fe_internal.h"
+#include "../../frontend/layout/layout.h"
 int fe_wheel_open(void);
 int fe_wheel_selection(void);
 
@@ -484,7 +485,7 @@ int main(int argc, char **argv) {
             key(225); CHECK(fe_speed() == 1, "a second press turns it off");
             fe.s.ff_toggle = 0; fe.s.ff_speed = 2;
         }
-        if (i == 200) { key(23); CHECK(fe_paused() && host(30) == 0, "Pause stops frames"); tick(200); capture("paused-16x9", 1280, 720); key(23); }
+        if (i == 200) { key(23); CHECK(fe_paused() && fe_map_open() && host(30) == 0, "the map (View, T) stops frames"); tick(200); key(23); }
         if (i % 50 < 10) fe_key(7, 1, 0); else fe_key(7, 0, 0);   /* D held: Right */
         CHECK(fe_running(), "running at frame %d", i);
         fe_frame();
@@ -635,6 +636,168 @@ int main(int argc, char **argv) {
     fe_key(27, 0, 0); tick(16);
     host(60);
     CHECK(!fe_wheel_open() && sh_active_actor() == first, "Back cancels the wheel; the release does nothing");
+
+    /* ---- The explored-rooms map (docs/map.md) ---- */
+    {
+        char why[200];
+        CHECK(fe_map_check_layout(why, sizeof(why)) == 77, "layout: every room with doors placed once, every door on its outline: %s", why);
+        CHECK(!fe_map_room_placed(0x36) && fe_map_room_placed(0x00) && fe_map_room_placed(0x55), "room $36 has no door to it and is not placed");
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+        fe_settings_default(&fe.s);
+        uint8_t cart0[8192];
+        sh_machine_battery(cart0);
+        /* Door states come from the ROM's tiles and the game's switch flags (symbols/rooms.md). */
+        CHECK(fe_map_door(0x00, 3) == 1 && fe_map_door(0x00, 0) == 1, "room $00: stairs and a plain door are open");
+        int locked = fe_map_door(0x00, 1);
+        CHECK(locked == 2 || (cart0[0x2ed] & 0x40), "room $00 door 1 is locked until flag $62ED.6 is set (%d)", locked);
+        sh_machine_poke(0x62ed, (uint8_t)(cart0[0x2ed] | 0x40));
+        CHECK(fe_map_door(0x00, 1) == 1, "setting its flag unlocks it");
+        sh_machine_poke(0x62c7, (uint8_t)(cart0[0x2c7] | 0x80));
+        CHECK(fe_map_door(0x3d, 3) == 0, "a door whose alternate tile is a wall stops being a door");
+        CHECK(fe_map_door(0x05, 1) == 0 && fe_map_door(0x00, 99) == -1, "a wall tile in the door list is no door; no such door");
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+
+        /* Visited: the room the player is in, once frames run through the front end. */
+        int foyer_room = sh_machine_ram()[0x4b];
+        fe_map_record_set((const uint8_t[FE_MAP_RECORD]){0});
+        CHECK(!fe_map_visited(foyer_room), "an empty record");
+        host(2);
+        CHECK(fe_map_visited(foyer_room) && fe_map_room_placed(foyer_room), "the foyer (room %02X) is visited after a frame", foyer_room);
+        uint64_t at_map = hash();
+
+        /* The game's save: $6100-$6FFF copied to $7100-$7FFF. */
+        uint8_t cart[8192];
+        sh_machine_battery(cart);
+        for (int a = 0x100; a < 0x1000; a++) sh_machine_poke(0x7000 + a, cart[a]);
+        host(1);
+        CHECK(fe_map_saved(foyer_room), "a game save keeps the record as saved");
+        /* Rooms visited after the save, then Continue: back to the saved record. */
+        uint8_t rec[FE_MAP_RECORD];
+        fe_map_record_get(rec);
+        rec[0x22 >> 3] |= 1u << (0x22 & 7);
+        fe_map_record_set(rec);
+        CHECK(fe_map_visited(0x22) && !fe_map_saved(0x22), "a room seen after the save");
+        sh_machine_battery(cart);
+        sh_machine_poke(0x61fd, 0x10); sh_machine_poke(0x61fe, 0x10);   /* the working state moves on */
+        host(1);
+        CHECK(fe_map_visited(0x22), "ordinary play is no load");
+        for (int a = 0x100; a < 0x1000; a++) sh_machine_poke(0x6000 + a, cart[0x1000 + a]);
+        host(1);
+        CHECK(!fe_map_visited(0x22) && fe_map_visited(foyer_room), "Continue returns the record to the save's");
+        /* A new game rewrites the save and loads it in the same frame: everything is forgotten. */
+        sh_machine_battery(cart);
+        for (int a = 0x1fd; a <= 0x201; a++) cart[0x1000 + a] = 0x00;   /* a start in another room */
+        for (int a = 0x100; a < 0x1000; a++) { sh_machine_poke(0x7000 + a, cart[0x1000 + a]); sh_machine_poke(0x6000 + a, cart[0x1000 + a]); }
+        host(1);
+        CHECK(!fe_map_saved(foyer_room) && !fe_map_visited(foyer_room), "a new game clears the record");
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+        fe_map_record_set((const uint8_t[FE_MAP_RECORD]){0});
+        host(1);
+
+        /* The screen: View (T) opens it over the frozen game, in place of pause. */
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+        at_map = hash();
+        key(23);
+        CHECK(fe_map_open() && fe_paused() && !fe_running() && host(30) == 0 && hash() == at_map, "T opens the map; no frame runs");
+        CHECK(fe_map_page() == 0 && !strcmp(fe_map_page_name(), "1st Floor"), "it opens on the current floor (%s)", fe_map_page_name());
+        tick(200);
+        capture("map-16x9-keyboard", 1280, 720);
+        fe.last_pad = 1;   /* gamepad glyphs from here */
+        for (int s = 0; s < 3; s++) {
+            char name[64];
+            snprintf(name, sizeof(name), "map-%s", sizes[s].name);
+            capture(name, sizes[s].w, sizes[s].h);
+        }
+        fe.s.labels = 2; capture("map-16x9-playstation", 1280, 720); fe.s.labels = 0;
+        pad(FE_PAD_RB);
+        CHECK(fe_map_page() == 0, "one explored floor: RB stays");
+        key(23);
+        CHECK(!fe_map_open() && fe_running(), "T closes it");
+        pad(FE_PAD_BACK);
+        CHECK(fe_map_open(), "View opens it");
+        pad(FE_PAD_B);
+        CHECK(!fe_map_open(), "B closes it");
+        pad(FE_PAD_BACK); pad(FE_PAD_START);
+        CHECK(!fe_map_open() && fe_menu_open(), "Start on the map opens the menu");
+        pad(FE_PAD_START);
+        key(23); key(41);
+        CHECK(!fe_map_open() && fe_menu_open(), "Escape on the map opens the menu");
+        key(41);
+        CHECK(hash() == at_map && host(1) == 1, "the map changed nothing");
+
+        /* Two floors: page switching and the order of pages. */
+        fe_map_record_get(rec);
+        rec[0x09 >> 3] |= 1u << (0x09 & 7);   /* a 2nd Floor room */
+        fe_map_record_set(rec);
+        pad(FE_PAD_BACK);
+        pad(FE_PAD_RB);
+        CHECK(fe_map_page() == 1 && !strcmp(fe_map_page_name(), "2nd Floor"), "RB: the next explored floor (%s)", fe_map_page_name());
+        capture("map-second-floor-16x9", 1280, 720);
+        pad(FE_PAD_RB);
+        CHECK(fe_map_page() == 0, "and around again");
+        key(6); key(29);
+        CHECK(fe_map_page() == 0, "C and Z switch floors on the keyboard");
+        pad(FE_PAD_B);
+
+        /* Slots carry the record; a slot from before the map starts from the characters' rooms. */
+        CHECK(fe_slot_save(3, message, sizeof(message)), "save slot 3: %s", message);
+        fe_map_record_set((const uint8_t[FE_MAP_RECORD]){0});
+        CHECK(fe_slot_load(3, message, sizeof(message)) && fe_map_visited(0x09) && fe_map_visited(foyer_room), "slot 3 brings its record back");
+        snprintf(path, sizeof(path), "%s/states/slot3.meta", data_dir);
+        {
+            size_t n;
+            uint8_t *meta = read_file(path, &n);
+            CHECK(meta && n == 8 + 8 + 1 + 1 + 8 + 64 * 60 * 4 + FE_MAP_RECORD && !memcmp(meta, "SHMETA2", 8), "slot metadata version 2");
+            if (meta) {
+                memcpy(meta, "SHMETA1", 8);
+                f = sh_fopen(path, "wb"); fwrite(meta, 1, n - FE_MAP_RECORD, f); fclose(f);
+                free(meta);
+            }
+        }
+        fe_slots_refresh();
+        CHECK(fe_slot_info(3)->used && strcmp(fe_slot_info(3)->date, "Saved"), "an older slot keeps its preview");
+        CHECK(fe_slot_load(3, message, sizeof(message)) && fe_map_visited(foyer_room) && !fe_map_visited(0x09),
+              "an older slot starts from the rooms the characters are in");
+
+        /* The record survives a restart, beside the battery save. */
+        fe_map_record_get(rec);
+        rec[0x09 >> 3] |= 1u << (0x09 & 7);
+        fe_map_record_set(rec);
+        fe_shutdown();
+        CHECK(fe_init(&config, error, sizeof(error)) && fe_map_visited(0x09) && fe_map_visited(foyer_room), "the record survives a restart");
+
+        /* The Wide panel: optional, off by default. */
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+        fe_settings_default(&fe.s);
+        CHECK(fe.s.map_panel == 0, "the map panel is off by default");
+        fe.s.display_mode = 1;
+        host(1);
+        int px, py, pw, ph;
+        uint32_t *frame = malloc(2560 * 720 * 4);
+        fe_compose(1680, 720, frame);
+        CHECK(!fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), "no map panel unless chosen");
+        fe.s.map_panel = 1;
+        static const struct { const char *name; int w, h, full; } wide[] = {
+            {"16x9", 1280, 720, 0}, {"21x9", 1680, 720, 0}, {"32x9", 2560, 720, 0}, {"32x9-full", 2560, 720, 1}};
+        for (int s = 0; s < 4; s++) {
+            fe.s.safe_full = wide[s].full;
+            fe_compose(wide[s].w, wide[s].h, frame);
+            int on = fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), tx, ty, tw, th;
+            int tool = fe_panel_rect(EL_TOOL, &tx, &ty, &tw, &th);
+            int safe_right = wide[s].full ? wide[s].w : (wide[s].w + wide[s].h * 16 / 9) / 2;
+            CHECK(on && px + pw <= safe_right && py + ph <= wide[s].h && (!tool || (py >= ty + th && px == tx)),
+                  "map panel at %s: in the safe area, below Tool (%d,%d %dx%d)", wide[s].name, px, py, pw, ph);
+            char name[64];
+            snprintf(name, sizeof(name), "map-panel-%s", wide[s].name);
+            capture(name, wide[s].w, wide[s].h);
+        }
+        fe.s.safe_full = 0;
+        fe.s.display_mode = 0;
+        fe_compose(1280, 720, frame);
+        CHECK(!fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), "Original 4:3 shows no panels");
+        free(frame);
+        fe_settings_default(&fe.s);
+    }
 
     /* ---- Menu sounds ---- */
     const int16_t *sound;

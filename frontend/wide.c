@@ -264,6 +264,17 @@ static void draw_tiles(FeCanvas *c, int x, int y, const uint8_t *tiles, int n, u
     for (int i = 0; i < n; i++) fe_tile(c, x + 8 * i, y, tiles[i], color);
 }
 
+uint32_t fe_character_color(int id) { return tool_color[id >= 0 && id < 5 ? id : 0]; }
+
+int fe_draw_name(FeCanvas *c, int x, int y, int id, uint32_t color) {
+    uint8_t cart[8192];
+    if (id < 0 || id >= 5 || !sh_machine_battery(cart)) return 0;
+    int n = 6;
+    while (n && cart[0x128 + id * 6 + n - 1] == 0xff) n--;
+    draw_tiles(c, x, y, cart + 0x128 + id * 6, n, color);
+    return 8 * n;
+}
+
 static void titled_window(FeCanvas *c, int x, int y, int w, int h, const char *title) {
     fe_window(c, x, y, w, h);
     int tw = fe_text_width(title);

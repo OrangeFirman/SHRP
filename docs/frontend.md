@@ -33,7 +33,7 @@ Defaults set by the owner on December 1, 2026, after playing. The keyboard plays
 | Character 1 to 5 | 1 to 5 | the wheel |
 | Fast-forward (hold, or toggle in Settings) | Left Shift | RT / R2 / ZR |
 | Quick save, quick load | F2, F3 | in the menu |
-| Pause | T | View / Share / Minus |
+| Map (the game pauses) | T | View / Share / Minus |
 | In-game menu | Esc | Start / Options / Plus |
 | The game's own Start, Select | Space, G | right stick click, left stick click |
 | Fullscreen | F11, Alt+Enter | menu: Display, Window |
@@ -46,7 +46,7 @@ Every action except Fullscreen can be rebound in the menu (Settings, Controls, R
 
 Tested on December 1, 2026 from saved states (scratch probe, `symbols/README.md`):
 
-- **The game's Start** opens its own pause, "Stop!" (game mode 6), in the field, and it starts the game at the title. Nothing else in the tested scenes reads it. So the gamepad's Start opens the modern menu, and View/Share/Minus pauses, which matches the owner's suggestion. The game's Start stays reachable on the right stick click (and Space).
+- **The game's Start** opens its own pause, "Stop!" (game mode 6), in the field, and it starts the game at the title. Nothing else in the tested scenes reads it. So the gamepad's Start opens the modern menu, and View/Share/Minus pauses, which matches the owner's suggestion. Since December 3, 2026 that pause is the explored-rooms map (`map.md`). The game's Start stays reachable on the right stick click (and Space).
 - **The title screen** answers only the game's Start. The front end adds the game's Start to Confirm while the title waits (`$50=0`, `$51=1`), so A or E starts the game too.
 - **The game's Select** changed nothing in the field or the command window, so it sits on the left stick click (and G).
 - **Quick load** moved from F4 to F3. On the owner's machine F4 never reached the game, while F2 and F12 did; something outside the game appears to take it.
@@ -75,7 +75,7 @@ Settings     tabs Display, Audio, Controls, Gameplay, Access   (LB/RB, or Z/C, s
 
 | Tab | Rows |
 | --- | --- |
-| Display | Window (windowed, fullscreen), Display mode (Original 4:3, Wide), Scaling (fit, integer), Pixel shape (square, 4:3 TV), Sprite flicker (original, reduced), Safe area (16:9, full width), Party panels, Tool icons (see `wide.md`) |
+| Display | Window (windowed, fullscreen), Display mode (Original 4:3, Wide), Scaling (fit, integer), Pixel shape (square, 4:3 TV), Sprite flicker (original, reduced), Safe area (16:9, full width), Side fill, Party panels, Tool icons, Map panel (see `wide.md`, `map.md`) |
 | Audio | Volume (11 steps), Mute |
 | Controls | Button labels (auto, Xbox, PlayStation, Switch), Remap controls, Reset controls |
 | Gameplay | Text speed (normal, fast), Pause unfocused, Room hints, Fast-forward (hold, toggle), Forward speed (2×, 3×, 4×, 8×) |
@@ -100,7 +100,7 @@ The menu never runs a frame. Save states taken from it capture the frozen moment
 
 Next character, Items, Look, Invite and Character 1–5 enter the game's own commands directly at the field poll. No command window opens (`symbols/routines.md`, "Phase 5: direct entry"). They work in the field between steps. Elsewhere they change nothing and show "Shortcuts work in the field, between steps." Invite shows the game's two Team pages.
 
-Fast-forward runs 2, 3, 4 or 8 frames per paced frame while held (or after a press, in toggle mode). It is silent, as in the browser, and never runs while the menu or the pause is up. Each frame is an ordinary frame, so game state is the same as at normal speed. When `settings.ini` predates an action, that action keeps its defaults only where they are free. For example, a player who had put Items on Left Shift keeps it, and Fast-forward starts unbound.
+Fast-forward runs 2, 3, 4 or 8 frames per paced frame while held (or after a press, in toggle mode). It is silent, as in the browser, and never runs while the menu or the map is up. Each frame is an ordinary frame, so game state is the same as at normal speed. When `settings.ini` predates an action, that action keeps its defaults only where they are free. For example, a player who had put Items on Left Shift keeps it, and Fast-forward starts unbound.
 
 ## Contextual prompts
 
@@ -122,15 +122,15 @@ Slot names are fixed (Quick, Slot 1 to 8): naming needs text entry, which a game
 
 ## Verification
 
-`sweet-home-frontend-test.exe` (`core/native/frontend_test.c`, built by `tools/build_zig.py` and `tools/build_native.py`): 488 checks pass on both the Zig and the MSVC builds (470 at the end of Phase 4; Phase 5 added fast-forward and settings-migration checks).
+`sweet-home-frontend-test.exe` (`core/native/frontend_test.c`, built by `tools/build_zig.py` and `tools/build_native.py`): 570 checks pass on both the Zig and the MSVC builds (470 at the end of Phase 4; Phase 5 added fast-forward and settings-migration checks; the map added 39 on December 3, 2026).
 
 - **Gamepad only.** View opens the menu on Resume. The test visits every pause row and checks wrapping, then visits every Settings tab and every row, steps each value through all its states, resets each with Y, and switches tabs both ways. It remaps with Cancel and Swap, restores a default, lets a capture time out, and is refused a swap that would strand the menu. It moves Confirm and Back to the triggers and still drives the menu with A and B, then confirms Reset all. It scrolls and wraps the Controls list, saves to an empty slot, cancels and confirms an overwrite, lists and focuses slots on Load, cancels and confirms Quit, and returns to Resume.
-- **No effect on the game.** The memory hash is unchanged through the whole gamepad session, the keyboard session, settings changes and saves, and no frame runs while the menu is open. A 300-frame run with the menu, a focus loss, two resizes and a pause in between matches an uninterrupted run frame for frame. The button that closed the menu never reaches the game.
+- **No effect on the game.** The memory hash is unchanged through the whole gamepad session, the keyboard session, settings changes and saves, and no frame runs while the menu is open. A 300-frame run with the menu, a focus loss, two resizes and the map in between matches an uninterrupted run frame for frame. The button that closed the menu never reaches the game.
 - **Fast-forward.** Left Shift or RT gives 4×, release returns to 1×, toggle mode works with one press each way, and the menu stops it.
 - **Keyboard.** Esc, arrows, E, Enter, Q, Z, C and R all work. A key capture works, Esc cancels it, and R restores a binding. F11 toggles fullscreen.
 - **Prompts.** No prompt shows in the field or while text prints. The prompt sits beside Party and follows to Item. It matches the drawn glyph exactly for keyboard and each label family, doubles with large UI, and disappears with prompts off. After Confirm is rebound to X, the prompt shows X, X runs the command, and A no longer does. The dialogue prompt shows when Look's text waits.
 - **Files.** A damaged slot is refused and the game is unchanged. Settings survive a restart. A blocked settings file is reported.
-- **Captures.** 274 window captures: every page at 960×720, 1280×720 and 1680×720, at both UI scales, with each label family and with keyboard glyphs, plus prompts and the pause screen. `tests/fixtures/menu-captures.txt` holds their SHA-256 hashes (no pixels). Two runs and both compilers produced identical hashes. `--captures <folder>` writes the PNGs for local review. They contain game pixels, so they are never committed.
+- **Captures.** 284 window captures: every page at 960×720, 1280×720 and 1680×720, at both UI scales, with each label family and with keyboard glyphs, plus prompts and the map (`map.md`). `tests/fixtures/menu-captures.txt` holds their SHA-256 hashes (no pixels). Two runs and both compilers produced identical hashes. `--captures <folder>` writes the PNGs for local review. They contain game pixels, so they are never committed.
 
 Real window (`build\zig\sweet-home.exe`, keys sent with Windows `keybd_event` scan codes, screen captures):
 

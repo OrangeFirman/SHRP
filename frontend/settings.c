@@ -17,6 +17,7 @@ const FeSettingField fe_setting_fields[] = {
     FIELD(ff_toggle, 0, 1, 0), FIELD(ff_speed, 0, 3, 2),
     FIELD(display_mode, 0, 1, 0), FIELD(safe_full, 0, 1, 0), FIELD(party_panels, 0, 1, 1), FIELD(tool_icons, 0, 1, 1),
     FIELD(side_fill, 0, 1, 0), FIELD(control_hints, 0, 1, 1), FIELD(ui_sounds, 0, 1, 1),
+    FIELD(map_panel, 0, 1, 0),
 };
 const int fe_setting_field_count = (int)(sizeof(fe_setting_fields) / sizeof(fe_setting_fields[0]));
 

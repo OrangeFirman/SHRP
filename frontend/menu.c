@@ -58,6 +58,7 @@ static const SettingRow tabs[TAB_COUNT][10] = {
         {R_CHOICE, "Side fill", "side_fill", side_fills, 2, "Wide: black sides, or a dithered fade."},
         {R_CHOICE, "Party panels", "party_panels", off_on, 2, "Wide: Life and Tool beside the playfield."},
         {R_CHOICE, "Tool icons", "tool_icons", off_on, 2, "Icons beside names in the game's windows."},
+        {R_CHOICE, "Map panel", "map_panel", off_on, 2, "Wide: the current floor beside the playfield."},
     },
     [TAB_AUDIO] = {
         {R_SLIDER, "Volume", "volume", NULL, 11, "Game volume. A tone previews it."},
@@ -402,7 +403,7 @@ static int family(void) { return fe_family(); }
 static int device_pad(void) { return fe.last_pad; }
 
 /* The glyph a hint shows for a menu action on the current device. */
-static int hint_input(int nav, int *is_pad) {
+int fe_hint_input(int nav, int *is_pad) {
     *is_pad = device_pad();
     const FeBinding *b = fe.s.bind;
     if (*is_pad) {
@@ -414,6 +415,8 @@ static int hint_input(int nav, int *is_pad) {
         case NAV_RESET: return FE_PAD_Y;
         case NAV_LEFT: return FE_PAD_LEFT;
         case NAV_RIGHT: return FE_PAD_RIGHT;
+        case NAV_UP: return FE_PAD_UP;
+        case NAV_DOWN: return FE_PAD_DOWN;
         default: return -1;
         }
     }
@@ -425,20 +428,22 @@ static int hint_input(int nav, int *is_pad) {
     case NAV_RESET: return 21;       /* R */
     case NAV_LEFT: return 80;
     case NAV_RIGHT: return 79;
+    case NAV_UP: return 82;
+    case NAV_DOWN: return 81;
     case NAV_CLOSE: return 41;       /* Esc */
     default: return 0;
     }
 }
 
-typedef struct { int nav, nav2; const char *label; } Hint;
+typedef FeHint Hint;
 
 static int hint_width(const Hint *h) {
-    int pad, w = fe_input_glyph_width(device_pad(), hint_input(h->nav, &pad), family());
-    if (h->nav2 >= 0) w += 2 + fe_input_glyph_width(device_pad(), hint_input(h->nav2, &pad), family());
+    int pad, w = fe_input_glyph_width(device_pad(), fe_hint_input(h->nav, &pad), family());
+    if (h->nav2 >= 0) w += 2 + fe_input_glyph_width(device_pad(), fe_hint_input(h->nav2, &pad), family());
     return w + 4 + fe_text_width(h->label);
 }
 
-static void draw_hints(FeCanvas *c, const Hint *hints, int count) {
+void fe_hint_bar(FeCanvas *c, const Hint *hints, int count) {
     int total = 0;
     for (int i = 0; i < count; i++) total += hint_width(&hints[i]) + (i ? 14 : 0);
     int x = (c->w - total) / 2, y = c->h - 15;
@@ -446,8 +451,8 @@ static void draw_hints(FeCanvas *c, const Hint *hints, int count) {
     for (int i = 0; i < count; i++) {
         int pad;
         if (i) x += 14;
-        x += fe_input_glyph(c, x, y, device_pad(), hint_input(hints[i].nav, &pad), family());
-        if (hints[i].nav2 >= 0) { x += 2; x += fe_input_glyph(c, x, y, device_pad(), hint_input(hints[i].nav2, &pad), family()); }
+        x += fe_input_glyph(c, x, y, device_pad(), fe_hint_input(hints[i].nav, &pad), family());
+        if (hints[i].nav2 >= 0) { x += 2; x += fe_input_glyph(c, x, y, device_pad(), fe_hint_input(hints[i].nav2, &pad), family()); }
         x += 4;
         x += fe_text(c, x, y + 2, hints[i].label, fe_color(C_WHITE));
     }
@@ -532,13 +537,12 @@ static void separator(FeCanvas *c, const Panel *p, int y) {
     for (int x = p->x + 8; x < p->x + p->w - 8; x += 8) fe_tile(c, x, y, 0xfc, fe_color(C_WHITE));
 }
 
-static int hint_input(int nav, int *is_pad);
 
 /* The tab strip: the previous-tab glyph (LB or Z) on the left, the next-tab
  * glyph (RB or C) on the right, the tab names between them. */
 static void draw_tabs(FeCanvas *c, const Panel *p) {
     int y = p->y + 12, pad, fam = family();
-    int left = hint_input(NAV_TAB_PREV, &pad), right = hint_input(NAV_TAB_NEXT, &pad);
+    int left = fe_hint_input(NAV_TAB_PREV, &pad), right = fe_hint_input(NAV_TAB_NEXT, &pad);
     int lw = fe_input_glyph_width(pad, left, fam), rw = fe_input_glyph_width(pad, right, fam);
     fe_input_glyph(c, p->inner_x + 4, y - 2, pad, left, fam);
     fe_input_glyph(c, p->inner_x + p->inner_w - 4 - rw, y - 2, pad, right, fam);
@@ -705,7 +709,7 @@ void fe_menu_draw(FeCanvas *c, double now_ms) {
         if ((m.page == P_SETTINGS && r->key) || (m.page == P_REMAP && r->kind == R_BIND))
             hints[count++] = (Hint){NAV_RESET, -1, "Default"};
     }
-    if (count) draw_hints(c, hints, count);
+    if (count) fe_hint_bar(c, hints, count);
 }
 
 /* ---- Probes ---- */

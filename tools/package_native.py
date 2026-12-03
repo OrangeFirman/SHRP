@@ -143,7 +143,7 @@ and patch are accepted.
 Optional: put a cover.png or cover.jpg beside your ROM to show it in the launcher.
 
 In the game: Esc (or Start on a gamepad) opens the menu with settings, controls, save
-states and display modes. Unofficial, free and non-commercial. Third-party licences are in
+states and display modes. T (or View/Share/Minus) shows a map of the rooms you have explored. Unofficial, free and non-commercial. Third-party licences are in
 files\\licenses. NESRecomp is licensed for noncommercial use only.
 """, newline="\r\n")
 files = [p for p in OUT.rglob("*") if p.is_file() and "toolchain\\zig\\" not in str(p) and "toolchain/zig/" not in str(p)]

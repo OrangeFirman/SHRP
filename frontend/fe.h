@@ -112,3 +112,12 @@ int  fe_binding(const char *action_id, int pad, int index);   /* pad: 0 keys (in
 int  fe_prompt_rect(int *x, int *y, int *w, int *h);   /* the last drawn prompt, in picture pixels */
 int  fe_last_device_is_pad(void);
 int  fe_label_family(void);
+/* The explored-rooms map. */
+int  fe_map_open(void);
+int  fe_map_page(void);                 /* page shown, -1 for none */
+const char *fe_map_page_name(void);
+int  fe_map_visited(int room);
+int  fe_map_saved(int room);           /* visited at the game's last save */
+int  fe_map_room_placed(int room);
+int  fe_map_door(int room, int door);  /* 1 open, 2 locked, 0 not a door now, -1 no such door */
+int  fe_map_check_layout(char *message, size_t len);   /* rooms placed, or 0 with the problem */

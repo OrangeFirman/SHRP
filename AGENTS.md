@@ -125,7 +125,7 @@ Implement one action model, then map each device to it.
 - Confirm: keyboard `E`, gamepad south button
 - Back or cancel: keyboard `Q` and `Tab`, gamepad east button
 - Start: keyboard `Space`, gamepad start button
-- Pause: keyboard `T`, gamepad View/Share/Minus
+- Map, which pauses the game: keyboard `T`, gamepad View/Share/Minus (`docs/map.md`)
 - Open the in-game menu: keyboard `Escape`, gamepad Start/Options/Plus (owner layout, December 1, 2026; `docs/frontend.md`)
 - Movement: arrow keys, WASD, D-pad, left stick
 - Remapping for every exposed action, with conflict detection and reset to defaults, done inside the in-game menu
@@ -306,7 +306,7 @@ Save states carry a format version, a core compatibility identifier, and the pat
   - Tests: `tests/launcher.py` 31 of 31, including a damaged patch, an unusable data folder and a missing compiler; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
   - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
-  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
+  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
   - Owner decisions (December 3, 2026): no legal review, because the release ships no game files and no copyrighted art; the cover art is AI-generated, with no author to credit (`docs/art.md`).
   - Open: a clean machine, full disk, unsupported controllers, interrupted saves.
 
@@ -410,9 +410,10 @@ Defaults, unless the owner changes them:
 - Shortcuts: direct calls into the game's routines, verified against the menu path
 - Team shortcut: turns the leader toward an adjacent eligible character before inviting (owner decision, December 1, 2026). The game only checks the tile the leader faces. Turning writes the facing (`$055F`/`$0595`) that a direction press would, then the game's own Team step runs. The game's two Team pages are shown, as in the original (owner decision, December 1, 2026). Done in Phase 5.
 - Settings: runtime-drawn in-game menu, fully usable with a gamepad
-- Controls (owner layout, December 1, 2026): gamepad Start opens the menu, View/Share/Minus pauses, Y Look, X Items, RB Invite, LB next character (hold for the wheel), RT fast-forward; the game's Start and Select on the stick clicks, and Confirm also starts the game at the title. The keyboard plays with the left hand (Select G, quick load F3). Notes in `docs/frontend.md`, "Controls".
+- Controls (owner layout, December 1, 2026): gamepad Start opens the menu, View/Share/Minus pauses (the explored-rooms map since December 3, 2026), Y Look, X Items, RB Invite, LB next character (hold for the wheel), RT fast-forward; the game's Start and Select on the stick clicks, and Confirm also starts the game at the title. The keyboard plays with the left hand (Select G, quick load F3). Notes in `docs/frontend.md`, "Controls".
 - Confirm during a room change (game mode 5) runs it fast with no input (owner request); the result is identical.
 - Translation: user-supplied IPS applied in memory
+- Explored-rooms map (owner decisions, December 3, 2026): View/T opens it over the frozen game in place of plain pause; only visited rooms; teammates and locked doors shown; an optional Wide panel, off by default. The floor plan follows StarFighters76's GameFAQs maps (credited on screen; the maps are never committed or shipped). The visited record follows the game's own save and travels in save-state slots. `docs/map.md`, `symbols/rooms.md`.
 - Wide rendering: procedural fill, plus a scene-table UI layout with a 16:9 safe area
 - Save states: versioned, as files in the local data directory, multiple named slots
 - Browser player: removed December 1, 2026 (owner decision)
@@ -424,6 +425,7 @@ Open decisions that need explicit notes first:
 - Whether to ship Zig's prebuilt C runtime cache (about 65 s saved on first build, 72 MB) or build it during setup
 - Whether to import browser-era battery saves. Browser save states cannot load natively, because upstream states are raw wasm32 structure layouts.
 - Permission and terms for the English patch
+- Whether to ask StarFighters76 before a release that includes the map layout
 - Which scenes get authored side content first, and whether side regions hold pickups or only atmosphere
 - Whether to build native UI overlays for text-driven menus
 - Visual style and production source for new art

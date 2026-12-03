@@ -2,7 +2,7 @@
 
 ![SHRP: Sweet Home Recompilation Project](art/github-hero.jpg)
 
-A native Windows build of Capcom's *Sweet Home* (1989, Famicom), with the English fan translation, made by recompiling the game from **your own ROM** on **your own PC**. It adds a modern pause menu that works fully with a gamepad, remappable controls, save states, shortcuts, an optional wide layout with party panels, and more.
+A native Windows build of Capcom's *Sweet Home* (1989, Famicom), with the English fan translation, made by recompiling the game from **your own ROM** on **your own PC**. It adds a modern pause menu that works fully with a gamepad, remappable controls, save states, shortcuts, an optional wide layout with party panels, a map of the rooms you have explored, and more.
 
 The release ships no game code. The launcher verifies your files, recompiles the game locally with a bundled compiler, caches the result and starts it.
 
@@ -24,7 +24,7 @@ Unzip the release and open `SweetHomeLauncher.exe` (keep the `files` folder besi
 | Pick character 1–5 | 1–5 | the wheel |
 | Fast-forward (hold) | Left Shift | RT |
 | Quick save / quick load | F2 / F3 | in the menu |
-| Pause | T | View / Share / Minus |
+| Map (pauses the game) | T | View / Share / Minus |
 | Menu | Esc | Start / Options / Plus |
 | Fullscreen | F11 or Alt+Enter | in the menu |
 
@@ -64,4 +64,4 @@ Tests are listed in [docs/verification.md](docs/verification.md).
 
 Downloads are on the [releases page](https://github.com/OrangeFirman/SHRP/releases).
 
-This is an unofficial, free, non-commercial project, and it is still in development. NESRecomp is licensed under PolyForm Noncommercial 1.0.0; see [third-party notices](docs/third-party.md). The English patch belongs to its authors ([translation notes](docs/translation.md)). This project's own code is under the [MIT License](LICENSE); NESRecomp, the other bundled components and the SHRP artwork keep their own terms (see the scope note in the license). Version 0.1.0 was released without a legal review of the build-locally model (owner decision, December 3, 2026).
+This is an unofficial, free, non-commercial project, and it is still in development. NESRecomp is licensed under PolyForm Noncommercial 1.0.0; see [third-party notices](docs/third-party.md). The English patch belongs to its authors ([translation notes](docs/translation.md)). This project's own code is under the [MIT License](LICENSE); NESRecomp, the other bundled components and the SHRP artwork keep their own terms (see the scope note in the license). Version 0.1.0 was released without a legal review of the build-locally model (owner decision, December 3, 2026). The explored-rooms map's floor plan follows StarFighters76's *Sweet Home* maps on GameFAQs ([map notes](docs/map.md)); the maps themselves are not included.

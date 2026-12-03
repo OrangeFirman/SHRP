@@ -42,6 +42,7 @@ typedef struct {
     int ff_toggle, ff_speed;             /* hold or toggle; index into 2x, 3x, 4x, 8x */
     int display_mode, safe_full, party_panels, tool_icons;   /* Phase 6: original/wide, 16:9/full safe area */
     int side_fill, control_hints, ui_sounds;                 /* black/dither; hints panel; menu sounds */
+    int map_panel;                                           /* Wide: the map beside the playfield */
     int prompts, ui_large;
     FeBinding bind[ACT_COUNT];
 } FeSettings;
@@ -95,6 +96,10 @@ void fe_menu_update(double now_ms);
 void fe_menu_draw(FeCanvas *c, double now_ms);
 int  fe_menu_visible(void);
 int  fe_menu_hint_family(void);
+/* The bottom bar of button hints, for the menu and the map. */
+typedef struct { int nav, nav2; const char *label; } FeHint;
+int  fe_hint_input(int nav, int *is_pad);
+void fe_hint_bar(FeCanvas *c, const FeHint *hints, int count);
 
 /* ---- Wide presentation (wide.c) ---- */
 #define FE_PANEL_W 152      /* party panel width, UI pixels */
@@ -110,6 +115,26 @@ void fe_draw_tool(FeCanvas *c, int x, int y, int max_h);
 int  fe_hints_height(void);
 void fe_draw_hints(FeCanvas *c, int x, int y);
 void fe_draw_wheel(FeCanvas *c, int selected, unsigned mask, int active);
+uint32_t fe_character_color(int id);            /* each character's tool colour */
+int  fe_draw_name(FeCanvas *c, int x, int y, int id, uint32_t color);   /* the game's name tiles; width */
+
+/* ---- Explored-rooms map (map.c, docs/map.md) ---- */
+#define FE_MAP_RECORD 24                    /* visited rooms now, and at the game's last save */
+void fe_map_load(const uint8_t *image, size_t len);
+void fe_map_record_open(const char *path);  /* the record beside the battery save */
+void fe_map_after_frame(void);              /* marks the room; follows the game's save, Continue and new game */
+void fe_map_sync(void);                     /* writes the record when it changed */
+void fe_map_record_get(uint8_t out[FE_MAP_RECORD]);
+void fe_map_record_set(const uint8_t *in);  /* a slot's record; NULL for a slot from before the map */
+void fe_map_rebase(void);                   /* after a state load, so the load is not taken for a save */
+void fe_map_show(void);
+void fe_map_hide(void);
+int  fe_map_visible(void);
+void fe_map_nav(int nav);
+void fe_map_draw(FeCanvas *c, double now_ms);
+int  fe_map_panel_height(void);
+int  fe_map_panel_available(void);
+void fe_draw_map_panel(FeCanvas *c, int x, int y, int w, int h, double now_ms);
 
 /* ---- Menu sounds (sound.c) ---- */
 enum { UI_MOVE, UI_CHANGE, UI_CONFIRM, UI_BACK, UI_OPEN, UI_CLOSE, UI_TAB, UI_ERROR };

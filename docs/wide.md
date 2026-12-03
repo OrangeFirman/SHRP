@@ -13,6 +13,7 @@ Settings, Display:
 | Side fill | Black, Dither | Black |
 | Party panels | On, Off | On |
 | Tool icons | On, Off | On |
+| Map panel | Off, On | Off |
 | Control hints (Access tab) | On, Off | On |
 
 - **Original 4:3** is the reference: the raw picture, integer-scaled (or fit), on black. No fill and no panels. With prompts and tool icons off it is pixel for pixel the machine's picture. A test checks this at 960×720 and 1280×720 in every scene.
@@ -43,7 +44,7 @@ The sides are black by default. The owner chose this on December 1, 2026, after 
 
 | Scene | State | Elements |
 | --- | --- | --- |
-| field | game mode 2 | Life: left edge of the safe area, level with the playfield's top, 8 px margin. Tool: right edge, level with the top. Control hints: under Life, level with the playfield's bottom (only where it clears Life) |
+| field | game mode 2 | Life: left edge of the safe area, level with the playfield's top, 8 px margin. Tool: right edge, level with the top. Control hints: under Life, level with the playfield's bottom (only where it clears Life). Map (when on): right edge at the window's foot, under Tool, in the height left (only from 64 px) |
 | field-window | game mode 4 with a window, or text waiting for input | same |
 | battle | game mode 10 | same |
 | unclassified | everything else (title, narration, cutscenes, game mode 7) | none: the plain centred composition |
@@ -70,7 +71,7 @@ These are ported from the browser's `nameIcons`. An icon for each character's si
 
 ## Verification
 
-`sweet-home-layout-test` (`core/native/layout_test.c`): 769 checks pass on Zig and MSVC builds. It covers eight scenes:
+`sweet-home-layout-test` (`core/native/layout_test.c`): 853 checks pass on Zig and MSVC builds (the side fill and the room-change skip came after the first 769). It covers eight scenes:
 - title and opening narration (unclassified)
 - foyer and the scrolled main hall (field)
 - command list, Look text and the Life window (field-window)
@@ -82,7 +83,9 @@ For each scene it checks:
 - Wide at 4:3, 16:9, 21:9 and 32:9, with both UI scales, and Full width at 32:9: no stretch or crop, the centre unmodified, the fill not black where the picture's edge is not, both panels inside the safe area and clear of the playfield at their anchors, Life centred on the playfield, the UI scale rule, the safe area 16:9 or the full frame, and no panels in unclassified scenes
 - tool icons in the Life list and none in the bare field
 
-Toggling every layout setting during a 240-frame run changes no frame's memory hash, and compositions are deterministic. The 104 captures' hashes are in `tests/fixtures/layout-captures.txt`. Both compilers produce identical hashes.
+Toggling every layout setting during a 240-frame run changes no frame's memory hash, and compositions are deterministic. The 112 captures' hashes are in `tests/fixtures/layout-captures.txt`. Both compilers produce identical hashes.
+
+The map panel is checked in `sweet-home-frontend-test` (`map.md`): off by default, under Tool and inside the safe area at 16:9, 21:9 and 32:9, none in Original 4:3.
 
 A real 1600×900 window was driven by an in-game key script (`SH_DEBUG_KEYS`, below) and captured with the renderer's own pixels (`SH_DEBUG_SHOT`). It showed the fill, the panels at 2×, the menu over the wide layout, and the quick load. This run found a host bug, now fixed: a misplaced texture release left the fill and panels drawn from freed textures after the menu opened.
 

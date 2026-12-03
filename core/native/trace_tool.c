@@ -3,6 +3,7 @@
  *   sweet-home-trace.exe --rom <file.nes> --ips <SH100.IPS> --input <events> [--checkpoint N]
  *       --from F --to T [--watch LO:HI]... [--calls max-depth] [--out file]
  *       [--dump F --dump-file path]   CPU RAM, cartridge RAM and picture after frame F
+ *       [--state file.state]          start from a front-end save state instead of power-on
  * Extra probe events: 16+row enters the Party command's final step from the field.
  *
  * Runs the same input and event records as `sweet-home --headless --events`
@@ -27,6 +28,7 @@
 #include "cartridge.h"
 #include "machine.h"
 #include "cyc_mod.h"
+#include "persist.h"
 
 void sh_trace_instruction_original(uint16_t pc, uint8_t a, uint8_t x, uint8_t y, uint8_t s, uint8_t p);
 
@@ -126,7 +128,7 @@ static uint8_t *read_file(const char *path, size_t *len) {
 int main(int argc, char **argv) {
     const char *rom_path = NULL, *ips_path = NULL, *input_path = NULL, *out_path = NULL;
     unsigned from = 0, to = 0, checkpoint = 0, dump_at = 0;
-    const char *dump_path = NULL;
+    const char *dump_path = NULL, *state_path = NULL;
     out = stdout;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--rom")) rom_path = argv[i + 1];
@@ -138,6 +140,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--checkpoint")) checkpoint = (unsigned)strtoul(argv[i + 1], NULL, 10);
         else if (!strcmp(argv[i], "--dump")) { dump_at = (unsigned)strtoul(argv[i + 1], NULL, 10); }
         else if (!strcmp(argv[i], "--dump-file")) { dump_path = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--state")) { state_path = argv[i + 1]; }
         else if (!strcmp(argv[i], "--calls")) { log_calls = 1; call_depth_limit = atoi(argv[i + 1]); }
         else if (!strcmp(argv[i], "--watch")) {
             unsigned lo, hi;
@@ -156,6 +159,13 @@ int main(int argc, char **argv) {
     char error[512];
     if (!rom || !ips || !input || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) { fprintf(stderr, "inputs: %s\n", cart.error); return 1; }
     if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    if (state_path) {
+        uint8_t *payload;
+        size_t payload_len;
+        if (!sh_state_read(state_path, &payload, &payload_len, error, sizeof(error)) ||
+            !sh_machine_restore(payload, payload_len, error, sizeof(error))) { fprintf(stderr, "%s: %s\n", state_path, error); return 1; }
+        free(payload);
+    }
     uint8_t *raw = NULL;
     size_t raw_len = 0;
     for (size_t pos = 0; pos < input_len; ) {
