@@ -3,7 +3,7 @@
     python tools/package_native.py --zip
     python tests/release.py [--quick]
 
-Checks the zip in dist/native: the launcher and README at the root with one
+Checks the zip in dist/native: the launcher, README and recomplauncher.json at the root with one
 folder beside them; no ROM, patch, patched ROM, generated C, compiled game or
 save inside; the toolchain and licences present. Then unpacks it into
 build/qa/release, scans every file for game bytes (tests/shipped_scan.py) and,
@@ -43,7 +43,8 @@ with zipfile.ZipFile(archive) as z:
     bad = [n for n in names if n.startswith(("/", "\\")) or ".." in PurePosixPath(n).parts]
 check(not bad, f"no absolute or escaping paths: {bad[:5]}")
 top = {PurePosixPath(n).parts[0] for n in names}
-check(top == {"SweetHomeLauncher.exe", "README.txt", "files"}, f"archive root is the launcher, README and files: {sorted(top)}")
+check(top == {"SweetHomeLauncher.exe", "README.txt", "recomplauncher.json", "files"},
+      f"archive root is the launcher, README, recomplauncher.json and files: {sorted(top)}")
 lower = [n.lower() for n in names]
 forbidden = [n for n in lower if n.endswith((".nes", ".ips", ".sav", ".state", ".fds", ".unf"))
              or "sweet_home_cyc" in n or n.endswith("sweet-home.exe") or "/generated/" in n or "/builds/" in n]
@@ -52,6 +53,9 @@ for need in ["files/runtime/sh_runtime.a", "files/runtime/main.o", "files/runtim
              "files/recompiler/NESRecomp.exe", "files/toolchain/zig/zig.exe", "files/licenses/NESRecomp-LICENSE.md",
              "files/licenses/NESRecomp-PERMISSIONS.md", "files/licenses/SweetHomeRecomp-LICENSE.txt", "files/VERSION"]:
     check(need in names, f"contains {need}")
+with zipfile.ZipFile(archive) as z:
+    shipped = z.read("recomplauncher.json") if "recomplauncher.json" in names else b""
+check(shipped == (ROOT / "recomplauncher.json").read_bytes(), "recomplauncher.json is the repository's")
 print(f"{archive.name}: {len(names)} files, {archive.stat().st_size / 1e6:.1f} MB")
 
 if not any(p.suffix.lower() == ".nes" for p in ROOT.iterdir()):

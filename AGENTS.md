@@ -109,7 +109,7 @@ Do not commit ROMs, patched ROMs, generated sources, compiled game binaries, or 
 - On first run, the user selects their game folder, or the ROM and IPS individually, through a native Windows dialog. Remember the paths.
 - Verify the inputs as described above before doing any work.
 - Build once and cache. The cache key is the patched PRG hash, the NESRecomp revision, the hooks and runtime build identifier, and the toolchain version. Rebuild only when the key changes. Do not recompile on every launch.
-- Store the cache, saves, and settings under `%LOCALAPPDATA%\SweetHomeRecomp\`, never in the user's game folder or the install folder.
+- Store the cache, saves, and settings under `%LOCALAPPDATA%\SweetHomeRecomp\`, never in the user's game folder or the install folder. The one exception is a start by RecompLauncher, which uses its `{data}` folder (see Decisions).
 - Install a finished build into the cache atomically. An interrupted or failed build must leave the previous good build, or no build, and never a partial one.
 - Show build progress with the current step. Save the full build log. On failure, show an actionable message with the log path.
 - On later launches, reverify the files, check the cache key, and start the game directly.
@@ -298,12 +298,12 @@ Save states carry a format version, a core compatibility identifier, and the pat
 - Confirm the build-locally distribution model with legal advice.
 - Clean-machine setup path and a README that explains the bring-your-own-files flow and the local recompilation step.
 - Test missing files, wrong hashes, corrupt patches, missing or damaged toolchain, interrupted builds, full disk, unsupported controllers, resize events, and interrupted saves.
-- Release archive layout (owner requirement, December 1, 2026): unzipping shows the launcher at once. The archive root holds `SweetHomeLauncher.exe`, a short README and one folder with everything else; the player never digs through folders.
+- Release archive layout (owner requirement, December 1, 2026): unzipping shows the launcher at once. The archive root holds `SweetHomeLauncher.exe`, a short README, `recomplauncher.json` (RecompLauncher requires it beside the program; December 4, 2026) and one folder with everything else; the player never digs through folders.
 - A design pass on the launcher window (owner request, December 1, 2026).
 - Status (December 2, 2026): in progress.
   - Release layout and zip as required: `tools/package_native.py --zip` writes `SweetHomeRecomp-<VERSION>-win64.zip` with the launcher, README and `files\` at its root. `tools/build_zig.py --runtime-only` and `tools/fetch_zig.py` build it without a ROM; CI does that on every push.
   - Launcher redesign: a dark window with the owner's SHRP cover art (`docs/art.md`), owner-drawn controls and a dark title bar. A player's `cover.png`/`.jpg` replaces the picture. Our own pixel-art icon is in the launcher and in every game the launcher builds.
-  - Tests: `tests/launcher.py` 31 of 31, including a damaged patch, an unusable data folder and a missing compiler; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
+  - Tests: `tests/launcher.py` 39 of 39, including a damaged patch, an unusable data folder, a missing compiler and the RecompLauncher mode; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
   - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
   - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
@@ -418,6 +418,7 @@ Defaults, unless the owner changes them:
 - Save states: versioned, as files in the local data directory, multiple named slots
 - Browser player: removed December 1, 2026 (owner decision)
 - First target: Windows 11 x64
+- RecompLauncher support (owner decision, December 4, 2026): `recomplauncher.json` at the repository root, copied to the top of every release zip. Its setup step and Play both run `SweetHomeLauncher.exe --cli` with the player's ROM and IPS. Only when RecompLauncher starts it (`RECOMPLAUNCHER=1`) does the launcher keep the cache, saves and settings in RecompLauncher's `{data}` folder (`recompdata` inside its install of the game), print RecompLauncher's progress and `wrong-input` lines, and start the game without Quit to launcher. Everything else is unchanged. `docs/recomplauncher.md`.
 - License for our own code: MIT (owner decision, December 2, 2026). It excludes NESRecomp, other third-party components, the SHRP artwork, the game and the patch (`LICENSE`, scope note). Releases stay free and non-commercial because NESRecomp's license requires it.
 
 Open decisions that need explicit notes first:

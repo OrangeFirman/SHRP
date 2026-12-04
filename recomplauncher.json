@@ -1,0 +1,91 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Sweet Home Recompiled",
+  "repo": "OrangeFirman/SHRP",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Sweet Home (Japan) Famicom ROM (.nes)",
+      "help": "Any dump of the supported version works, whatever its header or file name: the game data itself is checked.",
+      "formats": [{ "type": "file", "extensions": ["nes"] }]
+    },
+    {
+      "id": "patch",
+      "label": "SH100.IPS, the English patch 1.00 by Gaijin Productions",
+      "help": "From Zophar's Domain (zophar.net/translations/nes/english/sweet-home.html): choose Patch 1.00 and extract SH100.IPS. Your files are never changed.",
+      "role": "update",
+      "sha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
+      "formats": [{ "type": "file", "extensions": ["ips"] }]
+    }
+  ],
+  "prepare": {
+    "program": ["SweetHomeLauncher.exe"],
+    "args": ["--cli", "--no-launch", "--data-dir", "{data}", "--rom", "{input:game}", "--ips", "{input:patch}"],
+    "label": "Recompiling the game on your PC from your files",
+    "done": ["{data}/builds/ready.txt"]
+  },
+  "start": {
+    "program": ["SweetHomeLauncher.exe"],
+    "args": ["--cli", "--data-dir", "{data}", "--rom", "{input:game}", "--ips", "{input:patch}"]
+  },
+  "saves": ["{data}/battery", "{data}/states", "{data}/settings.ini"],
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/settings.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "window", "label": "Window", "group": "Display", "help": "Play in a window or fullscreen.",
+      "choices": [{ "label": "Windowed", "set": { "fullscreen": "0" } }, { "label": "Fullscreen", "set": { "fullscreen": "1" } }],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "display_mode", "label": "Display mode", "group": "Display", "help": "Wide fills the sides and adds the Life and Tool panels.",
+      "choices": [{ "label": "Original 4:3", "set": { "display_mode": "0" } }, { "label": "Wide", "set": { "display_mode": "1" } }],
+      "defaults": { "display_mode": "0" }
+    },
+    {
+      "id": "scaling", "label": "Scaling", "group": "Display", "help": "Integer keeps every pixel even.",
+      "choices": [{ "label": "Fit", "set": { "integer_scale": "0" } }, { "label": "Integer", "set": { "integer_scale": "1" } }],
+      "defaults": { "integer_scale": "1" }
+    },
+    {
+      "id": "side_fill", "label": "Side fill", "group": "Display", "help": "Wide: black sides, or a dithered fade.",
+      "choices": [{ "label": "Black", "set": { "side_fill": "0" } }, { "label": "Dither", "set": { "side_fill": "1" } }],
+      "defaults": { "side_fill": "0" },
+      "when": { "display_mode": "1" }
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Audio", "help": "Game volume.",
+      "slider": { "key": "volume", "min": 0, "max": 10, "step": 1, "format": "%.0f" },
+      "defaults": { "volume": "7" }
+    },
+    {
+      "id": "labels", "label": "Button labels", "group": "Controls", "help": "Glyphs for your controller type.",
+      "choices": [
+        { "label": "Auto", "set": { "labels": "0" } }, { "label": "Xbox", "set": { "labels": "1" } },
+        { "label": "PlayStation", "set": { "labels": "2" } }, { "label": "Switch", "set": { "labels": "3" } }
+      ],
+      "defaults": { "labels": "0" }
+    },
+    {
+      "id": "text_speed", "label": "Text speed", "group": "Gameplay", "help": "Fast prints each page at once.",
+      "choices": [{ "label": "Normal", "set": { "fast_text": "0" } }, { "label": "Fast", "set": { "fast_text": "1" } }],
+      "defaults": { "fast_text": "0" }
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
+  ],
+  "exit_codes": {
+    "1": "Your ROM or patch isn't the supported version. Pick them again on the game's page.",
+    "3": "Building the game failed. The log is logs\\last-build.log in the game's data folder.",
+    "4": "The game could not start. Set it up again on the game's page."
+  },
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

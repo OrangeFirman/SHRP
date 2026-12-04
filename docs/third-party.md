@@ -12,6 +12,8 @@ Components that a release would ship or download, with the license file each one
 | MinGW-w64 runtime | Bundled with Zig | Compiled into the game executable on the player's machine | Zope Public License 2.1, with parts marked public domain, BSD or LGPL (`lib/libc/mingw/COPYING`) | The C runtime ends up in every executable a player builds. |
 | Press Start 2P font | Browser player only | `player/press-start-2p.woff2` | SIL OFL (`player/press-start-2p-OFL.txt`) | Not used by the native build. |
 
+RecompLauncher (GPL-3.0-or-later, `github.com/elripalda/RecompLauncher`) is not shipped or linked: a release only carries `recomplauncher.json`, our own file in its format (`docs/recomplauncher.md`).
+
 Open:
 
 - Confirm the LLVM license texts inside the Zig archive and list them here.

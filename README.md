@@ -2,6 +2,8 @@
 
 ![SHRP: Sweet Home Recompilation Project](art/github-hero.jpg)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows build of Capcom's *Sweet Home* (1989, Famicom), with the English fan translation, made by recompiling the game from **your own ROM** on **your own PC**. It adds a modern pause menu that works fully with a gamepad, remappable controls, save states, shortcuts, an optional wide layout with party panels, a map of the rooms you have explored, and more.
 
 The release ships no game code. The launcher verifies your files, recompiles the game locally with a bundled compiler, caches the result and starts it.
@@ -14,6 +16,8 @@ The release ships no game code. The launcher verifies your files, recompiles the
 ## Play
 
 Unzip the release and open `SweetHomeLauncher.exe` (keep the `files` folder beside it). Click **Choose game folder**, pick the folder with the ROM and the IPS, then **Play**. The first launch builds the game on your PC (one to two minutes). Later launches start it straight away. Saves, settings and the build cache live in `%LOCALAPPDATA%\SweetHomeRecomp`. To show your own picture in the launcher, put `cover.png` or `cover.jpg` beside your ROM.
+
+With [RecompLauncher](https://recomplauncher.com), install SHRP there, pick your ROM and `SH100.IPS` on its setup screen and press Play: it runs the same local build. Saves, settings and the build then live in the game's `recompdata` folder in RecompLauncher's library ([docs/recomplauncher.md](docs/recomplauncher.md)).
 
 | | Keyboard (one hand) | Gamepad |
 | --- | --- | --- |

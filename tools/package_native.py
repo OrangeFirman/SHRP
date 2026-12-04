@@ -12,6 +12,7 @@ Layout (owner requirement: unzipping shows the launcher at once):
 
     SweetHomeLauncher.exe
     README.txt
+    recomplauncher.json   RecompLauncher's setup file (docs/recomplauncher.md)
     files\\     runtime\\, recompiler\\, toolchain\\, licenses\\, VERSION
 
 By default files\\toolchain\\zig is a directory junction to upstream/zig (fast,
@@ -125,6 +126,9 @@ for lic in (cyc / "vendor/emu2413").glob("LICENSE*"):
 if (ROOT / "LICENSE").exists():
     shutil.copyfile(ROOT / "LICENSE", FILES / "licenses/SweetHomeRecomp-LICENSE.txt")
 
+# RecompLauncher reads this beside the program it starts (docs/recomplauncher.md).
+shutil.copyfile(ROOT / "recomplauncher.json", OUT / "recomplauncher.json")
+
 (OUT / "README.txt").write_text(f"""Sweet Home Recompiled {VERSION}
 
 1. Get the English patch: https://www.zophar.net/translations/nes/english/sweet-home.html
@@ -137,8 +141,8 @@ Keep the "files" folder beside the launcher; it holds the bundled compiler and r
 
 This download contains no game code. The launcher verifies your ROM and patch, applies the
 patch in memory (your files are never changed) and recompiles the game locally. The result,
-your saves and settings live in %LOCALAPPDATA%\\SweetHomeRecomp. Only the supported dump
-and patch are accepted.
+your saves and settings live in %LOCALAPPDATA%\\SweetHomeRecomp (under RecompLauncher, in the
+game's recompdata folder there). Only the supported dump and patch are accepted.
 
 Optional: put a cover.png or cover.jpg beside your ROM to show it in the launcher.
 
