@@ -306,7 +306,7 @@ Save states carry a format version, a core compatibility identifier, and the pat
   - Tests: `tests/launcher.py` 39 of 39, including a damaged patch, an unusable data folder, a missing compiler and the RecompLauncher mode; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
   - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
-  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
+  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. Version 0.3.0, December 4, 2026, adds RecompLauncher support after the owner tested it through RecompLauncher. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
   - Owner decisions (December 3, 2026): no legal review, because the release ships no game files and no copyrighted art; the cover art is AI-generated, with no author to credit (`docs/art.md`).
   - Open: a clean machine, full disk, unsupported controllers, interrupted saves.
 
