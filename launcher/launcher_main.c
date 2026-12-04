@@ -6,7 +6,12 @@
  *       [--forget] [--clear-cache] [--rebuild] [--no-launch] [--game-args "..."]
  *
  * Exit codes in --cli: 0 ready or launched, 1 inputs refused, 2 usage,
- * 3 build failed, 4 launch failed. */
+ * 3 build failed, 4 launch failed.
+ *
+ * Under RecompLauncher (RECOMPLAUNCHER=1; recomplauncher.json runs --cli
+ * --no-launch as its setup step and --cli as Play) progress is printed as
+ * "progress 0.40 Text", a current build as "progress 1 Already built", and a
+ * refused file as "wrong-input game|patch <reason>". */
 #define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
@@ -35,7 +40,8 @@ static void out(const wchar_t *text) {
 static void cli_progress(void *ctx, int percent, const wchar_t *text) {
     wchar_t line[256];
     (void)ctx;
-    _snwprintf(line, 256, L"[%3d%%] %ls", percent, text);
+    if (sh_recomplauncher()) _snwprintf(line, 256, L"progress %d.%02d %ls", percent / 100, percent % 100, text);
+    else _snwprintf(line, 256, L"[%3d%%] %ls", percent, text);
     out(line);
 }
 
@@ -64,7 +70,13 @@ static int cli(int argc, wchar_t **argv) {
     if (folder && !sh_pick_folder(&l, folder, message, 1024)) { out(message); return 1; }
     if (rom) { wcsncpy(l.rom, rom, MAX_PATH - 1); }
     if (ips) { wcsncpy(l.ips, ips, MAX_PATH - 1); }
-    if (!sh_verify(&l, message, 1024)) { out(message); return 1; }
+    if (!sh_verify(&l, message, 1024)) {
+        int wrong = sh_recomplauncher() ? sh_wrong_input(&l) : 0;
+        wchar_t line[1100];
+        if (wrong) _snwprintf(line, 1100, L"wrong-input %ls %ls", wrong == 1 ? L"game" : L"patch", message);
+        out(wrong ? line : message);
+        return 1;
+    }
     sh_settings_save(&l);
     out(message);
     if (rebuild || !sh_build_ready(&l)) {
@@ -72,6 +84,9 @@ static int cli(int argc, wchar_t **argv) {
         int result = sh_build(&l, &r, message, 1024);
         out(message);
         if (result) return result;
+    } else if (sh_recomplauncher()) {
+        sh_mark_ready(&l);   /* a build from before the marker existed */
+        out(L"progress 1 Already built");
     } else out(L"Using the existing build.");
     if (!launch) return 0;
     int result = sh_launch(&l, game_args, message, 1024);

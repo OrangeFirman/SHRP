@@ -10,6 +10,7 @@ Results from December 1, 2026, on the owner's Windows 11 machine (12 logical CPU
 | --- | --- |
 | `SweetHomeLauncher.exe` | The launcher (Win32 window, plus `--cli` for tests) |
 | `README.txt` | The bring-your-own-files flow in a few lines |
+| `recomplauncher.json` | RecompLauncher's setup file, copied from the repository root (`docs/recomplauncher.md`) |
 | `files\runtime\` | `sh_runtime.a`, `main.o`, `SDL2.lib`, `SDL2.dll`, the six NESRecomp headers generated code includes (found by asking the compiler about `#include "cyc_recomp.h"`, so no generated C is needed), `cflags.txt`, `game.rc` and `sweet-home.ico` (the game's icon) |
 | `files\recompiler\` | `NESRecomp.exe` (Zig-built, static), `game.toml`, `opening-seeds.txt` |
 | `files\toolchain\` | `zig.json` and `zig\` (a junction to `upstream/zig` for local testing; `--copy-toolchain` and `--zip` copy it) |
@@ -39,6 +40,8 @@ The Zig-built generator produces C byte-identical to the MSVC-built one, so play
 
 Every child process runs in a Windows job object that ends with the launcher, so a closed or killed launcher leaves no compiler running. A lock file allows one build per data folder. Staging folders and `old-*` folders from an interrupted run are removed whenever the launcher starts, including a temporary cartridge if the launcher died while the generator ran.
 
+Under RecompLauncher (`RECOMPLAUNCHER=1`) the data folder is RecompLauncher's `{data}`, from `--data-dir` or `RECOMPLAUNCHER_DATA`; progress, refusals and an existing build are printed in its format, the game starts without `--launcher`, and `builds\ready.txt` names the installed build. See `docs/recomplauncher.md`.
+
 **Rebuild** forces a build. **Clear cache** removes `builds\` and `zig-cache\`. **Forget files** removes `launcher.ini`. None of them touch `battery\` or `states\`.
 
 ## Timings
@@ -53,7 +56,7 @@ Zig's cache in the data folder is about 94 MB after the first build.
 
 ## Verification
 
-`python tests/launcher.py`: 31 of 31 checks (December 2, 2026: first build 125 s on a busy machine, cached launch 68 ms, rebuild 24 s). It runs against the package in a fresh data folder named `launcher-tëst データ` and covers:
+`python tests/launcher.py`: 39 of 39 checks (December 4, 2026: first build 160 s on a busy machine, cached launch 87 ms, rebuild 28 s). It runs against the package in a fresh data folder named `launcher-tëst データ` and covers:
 
 - A first build from the project folder, including Zig's C runtime.
 - A cached launch under 5 s, using the remembered files.
@@ -65,6 +68,7 @@ Zig's cache in the data folder is about 94 MB after the first build.
   - the staging folder and a planted `input.nes` are removed at the next start
 - A damaged patch is refused; a data folder that cannot be created is refused; a missing `files\toolchain\zig` is refused with the reinstall message, and the installed build is kept.
 - Launch starts `sweet-home.exe`.
+- As RecompLauncher runs it (`RECOMPLAUNCHER=1`, `RECOMPLAUNCHER_DATA`, no `--data-dir`): `progress 1 Already built` and `builds\ready.txt` for a current build, `wrong-input game` and `wrong-input patch` for wrong files, `progress` lines during a rebuild, and a game started with that data folder and without `--launcher` (`docs/recomplauncher.md`).
 - Clear cache and Forget files empty `builds\`, `zig-cache\` and `launcher.ini`, and keep `battery\` and `states\`.
 - The ROM and IPS are unchanged.
 

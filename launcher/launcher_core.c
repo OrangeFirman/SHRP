@@ -146,6 +146,10 @@ int sh_launcher_init(Launcher *l, const wchar_t *data_override, wchar_t *error, 
      * shows only the launcher and a README (package_native.py). */
     _snwprintf(sub, MAX_PATH, L"%ls\\files\\runtime", l->install);
     if (GetFileAttributesW(sub) != INVALID_FILE_ATTRIBUTES) wcsncat(l->install, L"\\files", MAX_PATH - wcslen(l->install) - 1);
+    /* RecompLauncher passes {data} (RECOMPLAUNCHER_DATA), inside the game's
+     * install there; it backs up and moves that folder with the game. */
+    DWORD given = data_override ? 0 : GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", sub, MAX_PATH);
+    if (given && given < MAX_PATH) data_override = sub;
     if (data_override) {
         if (!GetFullPathNameW(data_override, MAX_PATH, l->data, NULL)) return 0;
         custom_data = 1;
@@ -316,6 +320,32 @@ int sh_verify(Launcher *l, wchar_t *message, size_t message_len) {
     return 1;
 }
 
+int sh_recomplauncher(void) {
+    wchar_t value[8];
+    DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER", value, 8);
+    return n == 1 && value[0] == L'1';
+}
+
+int sh_wrong_input(const Launcher *l) {
+    size_t len;
+    uint8_t *data = l->rom[0] ? read_all(l->rom, &len, 4u << 20) : NULL;
+    int ok = data && sh_source_matches(data, len);
+    free(data);
+    if (!ok) return 1;
+    data = l->ips[0] ? read_all(l->ips, &len, 1u << 20) : NULL;
+    ok = data && sh_patch_matches(data, len);
+    free(data);
+    return ok ? 0 : 2;
+}
+
+int sh_mark_ready(const Launcher *l) {
+    wchar_t path[MAX_PATH];
+    char text[80];
+    int n = snprintf(text, sizeof(text), "%s\n", l->key);
+    _snwprintf(path, MAX_PATH, L"%ls\\builds\\ready.txt", l->data);
+    return store_atomic(path, text, (size_t)n);
+}
+
 int sh_build_ready(const Launcher *l) {
     wchar_t path[MAX_PATH];
     _snwprintf(path, MAX_PATH, L"%ls\\build.json", l->build);
@@ -405,6 +435,9 @@ int sh_build(Launcher *l, const Report *r, wchar_t *message, size_t message_len)
         return SH_BUILD_FAILED;
     }
     remove_leftovers(builds);
+    /* Not ready until this build is installed (RecompLauncher's prepare.done). */
+    _snwprintf(path, MAX_PATH, L"%ls\\ready.txt", builds);
+    DeleteFileW(path);
     WIN32_FIND_DATAW fd;
     HANDLE h;
 
@@ -637,6 +670,7 @@ int sh_build(Launcher *l, const Report *r, wchar_t *message, size_t message_len)
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
+    sh_mark_ready(l);
     report(r, 100, L"Ready");
     _snwprintf(message, message_len, L"The game is built.");
     result = SH_OK;
@@ -655,10 +689,11 @@ int sh_launch(const Launcher *l, const wchar_t *extra_args, wchar_t *message, si
     _snwprintf(exe, MAX_PATH, L"%ls\\sweet-home.exe", l->build);
     int n = _snwprintf(cmd, 4096, L"\"%ls\" --rom \"%ls\" --ips \"%ls\"", exe, l->rom, l->ips);
     if (custom_data) n += _snwprintf(cmd + n, 4096 - (size_t)n, L" --data-dir \"%ls\"", l->data);
-    /* The game's "Quit to launcher" starts this program again. */
+    /* The game's "Quit to launcher" starts this program again. Under
+     * RecompLauncher it just quits, back to RecompLauncher. */
     wchar_t self[MAX_PATH];
     DWORD self_len = GetModuleFileNameW(NULL, self, MAX_PATH);
-    if (self_len && self_len < MAX_PATH)
+    if (self_len && self_len < MAX_PATH && !sh_recomplauncher())
         n += _snwprintf(cmd + n, 4096 - (size_t)n, L" --launcher \"%ls\"", self);
     if (extra_args && *extra_args) _snwprintf(cmd + n, 4096 - (size_t)n, L" %ls", extra_args);
     STARTUPINFOW si = {sizeof(si)};

@@ -13,7 +13,11 @@
  *   builds\staging-*\   a build in progress; removed at the next start if abandoned
  *   zig-cache\          Zig's cache, including its C runtime
  *   logs\last-build.log the log of the most recent failed build
- *   battery\, states\   the game's saves; the launcher never deletes them */
+ *   battery\, states\   the game's saves; the launcher never deletes them
+ *
+ * Started by RecompLauncher (RECOMPLAUNCHER=1), the data folder is the one it
+ * passes (--data-dir {data}, or RECOMPLAUNCHER_DATA), inside the game's
+ * RecompLauncher install. See docs/recomplauncher.md. */
 #pragma once
 #include <windows.h>
 #include <stdint.h>
@@ -53,6 +57,14 @@ int sh_build_ready(const Launcher *l);
  * message names the log. */
 int sh_build(Launcher *l, const Report *report, wchar_t *message, size_t message_len);
 int sh_launch(const Launcher *l, const wchar_t *extra_args, wchar_t *message, size_t message_len);
+/* 1 when RecompLauncher started this program (RECOMPLAUNCHER=1). */
+int sh_recomplauncher(void);
+/* Which remembered file is wrong: 1 the ROM, 2 the patch, 0 neither (or the
+ * combination failed). For RecompLauncher's wrong-input lines. */
+int sh_wrong_input(const Launcher *l);
+/* builds\ready.txt holds the key of the installed build. RecompLauncher's
+ * prepare.done names it; it is removed when a build starts. */
+int sh_mark_ready(const Launcher *l);
 /* Removes builds\ and zig-cache\. Saves are untouched. */
 int sh_clear_cache(const Launcher *l);
 /* Path of logs\last-build.log. */

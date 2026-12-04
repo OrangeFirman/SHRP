@@ -124,6 +124,42 @@ games = subprocess.run(["tasklist", "/FI", "IMAGENAME eq sweet-home.exe"], captu
 check("sweet-home.exe" in games, "the game process is running")
 subprocess.run(["taskkill", "/IM", "sweet-home.exe", "/F"], capture_output=True)
 
+# Under RecompLauncher (recomplauncher.json): its {data} folder arrives as
+# RECOMPLAUNCHER_DATA, progress is "progress 0.40 Text", a current build says
+# "progress 1 Already built", a wrong file "wrong-input <id> <reason>", and
+# builds\ready.txt (prepare.done) names the installed build.
+rl_env = dict(os.environ, RECOMPLAUNCHER="1", RECOMPLAUNCHER_DATA=str(DATA))
+
+
+def run_rl(*args, timeout=600):
+    p = subprocess.run([str(LAUNCHER), "--cli", *args], capture_output=True, timeout=timeout, env=rl_env)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+ready = DATA / "builds" / "ready.txt"
+code, out = run_rl("--no-launch", "--rom", str(rom), "--ips", str(ips))
+check(code == 0 and out.strip().splitlines()[-1] == "progress 1 Already built", "RecompLauncher setup, already built: " + out)
+check(ready.exists() and ready.read_text().startswith(first[0]), "ready.txt names the installed build")
+code, out = run_rl("--no-launch", "--rom", str(ips), "--ips", str(ips))
+check(code == 1 and out.startswith("wrong-input game "), "RecompLauncher wrong ROM: " + out)
+code, out = run_rl("--no-launch", "--rom", str(rom), "--ips", str(rom))
+check(code == 1 and out.startswith("wrong-input patch "), "RecompLauncher wrong patch: " + out)
+ready.unlink()
+code, out = run_rl("--rebuild", "--no-launch", "--rom", str(rom), "--ips", str(ips))
+steps = [l for l in out.splitlines() if l.startswith("progress ")]
+check(code == 0 and steps and all(0 <= float(l.split()[1]) <= 1 for l in steps) and "[" not in out,
+      "RecompLauncher progress lines: " + out)
+check(ready.exists() and builds() == first, "rebuild under RecompLauncher writes ready.txt")
+code, out = run_rl("--rom", str(rom), "--ips", str(ips))
+check(code == 0 and "Starting Sweet Home." in out, "RecompLauncher Play: " + out)
+time.sleep(3)
+cmdline = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          "[Console]::OutputEncoding = [Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter \"Name='sweet-home.exe'\").CommandLine"],
+                         capture_output=True, text=True, encoding="utf-8").stdout
+check("--data-dir" in cmdline and str(DATA) in cmdline and "--launcher" not in cmdline,
+      "the game gets RecompLauncher's data folder and no Quit to launcher: " + cmdline)
+subprocess.run(["taskkill", "/IM", "sweet-home.exe", "/F"], capture_output=True)
+
 # Refusals: a damaged patch, an unusable data folder, a missing compiler.
 QA = ROOT / "build/qa"
 QA.mkdir(parents=True, exist_ok=True)
