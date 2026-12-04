@@ -23,12 +23,23 @@ if(NOT translated)
 endif()
 
 file(READ "${root}/roms/manifest.json" manifest)
-foreach(pair "SH_SOURCE_PRG_SHA256;sourcePrgSha256" "SH_PATCH_SHA256;patchSha256"
-             "SH_PRG_SHA256;patchedPrgSha256" "SH_RUNTIME_HEADER;runtimeHeader" "SH_NESRECOMP_REV;nesrecomp")
+# The same defines as tools/native_flags.py identity().
+foreach(pair "SH_PATCH_SHA256;patchSha256" "SH_SAVE_ID;saveId" "SH_NESRECOMP_REV;nesrecomp")
     list(GET pair 0 name)
     list(GET pair 1 key)
     string(JSON value GET "${manifest}" ${key})
     list(APPEND identity "${name}=\"${value}\"")
+endforeach()
+string(JSON version_count LENGTH "${manifest}" versions)
+list(APPEND identity "SH_VERSION_COUNT=${version_count}")
+math(EXPR last_version "${version_count} - 1")
+foreach(i RANGE ${last_version})
+    foreach(pair "ID;id" "NAME;name" "SOURCE;sourcePrgSha256" "PRG;patchedPrgSha256" "HEADER;runtimeHeader")
+        list(GET pair 0 name)
+        list(GET pair 1 key)
+        string(JSON value GET "${manifest}" versions ${i} ${key})
+        list(APPEND identity "SH_V${i}_${name}=\"${value}\"")
+    endforeach()
 endforeach()
 
 # Same machine units as the browser core (core/CMakeLists.txt).

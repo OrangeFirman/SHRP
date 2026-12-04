@@ -34,6 +34,7 @@ parser.add_argument("--out", default="build/zig")
 parser.add_argument("--clean", action="store_true", help="delete outputs and the Zig cache first")
 parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
 parser.add_argument("--runtime-only", action="store_true", help="only the shipped parts; no ROM needed")
+parser.add_argument("--generated", default="core/generated", help="generated C of the ROM's version (SH_ROM picks the ROM)")
 args = parser.parse_args()
 OUT = (ROOT / args.out).resolve()
 if not ZIG.exists():
@@ -52,12 +53,10 @@ sdl = engine / "runner/external/SDL2"
 manifest = json.loads((ROOT / "roms/manifest.json").read_text())
 
 sys.path.insert(0, str(ROOT / "tools"))
-from native_flags import TARGET, CFLAGS  # noqa: E402
+from native_flags import TARGET, CFLAGS, identity  # noqa: E402
 INCLUDES = [f"-I{p}" for p in [cyc, engine / "runner/include", shared / "recomp-mod-core/include",
                                shared / "recomp-persistence-core/include", ROOT / "core/native", sdl / "include"]]
-IDENTITY = [f'-D{name}="{manifest[key]}"' for name, key in [
-    ("SH_SOURCE_PRG_SHA256", "sourcePrgSha256"), ("SH_PATCH_SHA256", "patchSha256"),
-    ("SH_PRG_SHA256", "patchedPrgSha256"), ("SH_RUNTIME_HEADER", "runtimeHeader"), ("SH_NESRECOMP_REV", "nesrecomp")]]
+IDENTITY = identity(manifest)
 
 machine = ["cpu6502", "cpu6502_interp", "hw_machine", "hw_mapper", "hw_fds", "hw_fds_audio", "hw_fds_hle",
            "hw_ppu", "hw_apu", "hw_palette", "cyc_trace", "cyc_ring", "cyc_cheat", "cyc_run", "cyc_ramview",
@@ -120,12 +119,13 @@ timed("generator (shipped)", lambda: subprocess.run([str(ZIG), "cc", *TARGET, "-
     "main_nes", "rom_parser", "cpu6502_decoder", "function_finder", "code_generator", "cyc_codegen",
     "function_dedup", "annotations", "symbol_table", "game_config", "coverage", "toml"]]], env=env, check=True))
 # On a fresh checkout core/generated is empty: generate it with the generator just built.
-if not args.runtime_only and not list((ROOT / "core/generated").glob("sweet_home_cyc*.c")):
+GENERATED = (ROOT / args.generated).resolve()
+if not args.runtime_only and not list(GENERATED.glob("sweet_home_cyc*.c")):
     timed("generate C (local part)", lambda: subprocess.run([sys.executable, str(ROOT / "tools/generate.py")],
-        env=dict(os.environ, SH_RECOMPILER=str(OUT / "recompiler/NESRecomp.exe")), check=True))
-game_sources = sorted((ROOT / "core/generated").glob("sweet_home_cyc*.c"))
+        env=dict(os.environ, SH_RECOMPILER=str(OUT / "recompiler/NESRecomp.exe"), SH_GENERATED=str(GENERATED)), check=True))
+game_sources = sorted(GENERATED.glob("sweet_home_cyc*.c"))
 if not game_sources and not args.runtime_only:
-    sys.exit("No generated C in core/generated.")
+    sys.exit(f"No generated C in {GENERATED}.")
 # The copier mirroring hook takes hw_write's name (see core/hooks/native_bus.c).
 runtime_objs = timed("runtime (shipped part)", lambda: compile_all(runtime_sources, "runtime",
     lambda s: (["-Dhw_write=sh_hw_write_original"] if s.name == "hw_machine.c" else []) + IDENTITY))

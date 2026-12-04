@@ -35,9 +35,9 @@ def check(cond, what):
         print("FAIL", what)
 
 
-def run(*args, timeout=600):
+def run(*args, timeout=600, env=None):
     start = time.perf_counter()
-    p = subprocess.run([str(LAUNCHER), "--cli", "--data-dir", str(DATA), *args], capture_output=True, timeout=timeout)
+    p = subprocess.run([str(LAUNCHER), "--cli", "--data-dir", str(DATA), *args], capture_output=True, timeout=timeout, env=env)
     return p.returncode, p.stdout.decode("utf-8", "replace"), time.perf_counter() - start
 
 
@@ -52,10 +52,24 @@ def leftovers():
 if DATA.exists():
     shutil.rmtree(DATA)
 
-# First build from the project folder, in a fresh data folder.
-code, out, seconds = run("--folder", str(ROOT), "--no-launch")
+# First build from the project folder, in a fresh data folder. Another
+# toolchain's include path in the environment (here CPATH, with headers that
+# break both the C runtime build in winsock.h and the game code, as a player
+# reported for 0.3.0) is ignored.
+POISON = ROOT / "build/qa/poisoned-include"
+shutil.rmtree(POISON, ignore_errors=True)
+(POISON / "psdk_inc").mkdir(parents=True)
+for name in ("_socket_types.h", "_fd_types.h", "_ip_types.h"):
+    (POISON / "psdk_inc" / name).write_text("")
+(POISON / "stdint.h").write_text("#error a foreign stdint.h was used\n")
+poisoned = dict(os.environ, CPATH=str(POISON), C_INCLUDE_PATH=str(POISON), LIBRARY_PATH=str(POISON))
+code, out, seconds = run("--folder", str(ROOT), "--no-launch", env=poisoned)
 check(code == 0 and "The game is built." in out, "first build: " + out)
 check("Preparing the compiler (first time only" in out, "first build prepares Zig's C runtime")
+first = builds()
+log = (DATA / "builds" / first[0] / "build.log").read_text("utf-8", "replace") if first else ""
+check("Ignoring CPATH from the environment." in log and "Ignoring LIBRARY_PATH from the environment." in log,
+      "the build ignores compiler variables and logs them")
 first = builds()
 check(len(first) == 1 and len(first[0]) == 16, f"one installed build: {first}")
 print(f"First build: {seconds:.1f} s")
@@ -68,7 +82,7 @@ print(f"Cached launch: {seconds * 1000:.0f} ms")
 
 # Wrong inputs are refused before any build work.
 code, out, _ = run("--rom", str(ips), "--ips", str(ips), "--no-launch")
-check(code == 1 and "Unsupported source PRG" in out, "wrong ROM: " + out)
+check(code == 1 and "Unsupported ROM" in out, "wrong ROM: " + out)
 code, out, _ = run("--rom", str(rom), "--ips", str(rom), "--no-launch")
 check(code == 1 and "Unsupported IPS" in out and "Zophar" in out, "wrong IPS: " + out)
 code, out, _ = run("--folder", str(ROOT / "docs"), "--no-launch")
@@ -76,6 +90,46 @@ check(code == 1 and "No supported Sweet Home ROM" in out, "folder without files:
 check(builds() == first, "refusals left the build alone")
 code, out, _ = run("--rom", str(rom), "--ips", str(ips), "--no-launch")
 check(code == 0 and "Using the existing build." in out, "valid files again: " + out)
+
+# A ROM that already carries Patch 1.00 needs no IPS and uses the same build.
+# It is made here from the project's files, in build/qa (never committed).
+QA = ROOT / "build/qa"
+ENGLISH = QA / "english-rom"
+shutil.rmtree(ENGLISH, ignore_errors=True)
+ENGLISH.mkdir(parents=True)
+sys.path.insert(0, str(ROOT / "tools"))
+os.environ["SH_ROM"], os.environ["SH_IPS"] = str(rom), str(ips)
+import cartridge  # noqa: E402
+english = ENGLISH / "Sweet Home (English).nes"
+english.write_bytes(rom.read_bytes()[:16] + cartridge.patched_prg())
+code, out, _ = run("--rom", str(english), "--ips", "", "--no-launch")
+check(code == 0 and "Your English ROM is verified" in out and "Using the existing build." in out, "English ROM, no IPS: " + out)
+code, out, _ = run("--folder", str(ENGLISH), "--no-launch")
+check(code == 0 and "Using the existing build." in out, "folder with only an English ROM: " + out)
+code, out, _ = run("--rom", str(rom), "--ips", "", "--no-launch")
+check(code == 1 and "choose the English patch" in out, "untranslated ROM without the IPS: " + out)
+code, out, _ = run("--rom=" + str(rom), "--ips=" + str(ips), "--no-launch")
+check(code == 0 and "Using the existing build." in out, "options as --name=value: " + out)
+check(builds() == first, "English ROMs reused the build")
+
+# The original cartridge (MMC1) is a second version with its own build. Uses
+# a dump in roms/ when there is one (none is committed).
+originals = [p for p in sorted((ROOT / "roms").glob("*.nes")) if cartridge.identify(p.read_bytes())[0]["id"] == "original"]
+if originals:
+    code, out, seconds = run("--rom", str(originals[0]), "--ips", str(ips), "--no-launch")
+    check(code == 0 and "original cartridge" in out and "The game is built." in out, "original cartridge build: " + out)
+    check(len(builds()) == 1 and builds() != first, f"the original cartridge has its own key: {builds()}")
+    print(f"Original cartridge build: {seconds:.1f} s")
+    code, out, _ = run()
+    check(code == 0 and "Starting Sweet Home." in out, "original cartridge launch: " + out)
+    time.sleep(3)
+    games = subprocess.run(["tasklist", "/FI", "IMAGENAME eq sweet-home.exe"], capture_output=True, text=True).stdout
+    check("sweet-home.exe" in games, "the original cartridge's game is running")
+    subprocess.run(["taskkill", "/IM", "sweet-home.exe", "/F"], capture_output=True)
+    code, out, _ = run("--rom", str(rom), "--ips", str(ips), "--no-launch")
+    check(code == 0 and "The game is built." in out and builds() == first, "back to the first version: " + out)
+else:
+    print("No original cartridge dump in roms/: its checks were skipped.")
 
 # Any change to what a build is made from changes the key and rebuilds.
 toml = FILES / "recompiler/game.toml"
@@ -137,8 +191,10 @@ def run_rl(*args, timeout=600):
 
 
 ready = DATA / "builds" / "ready.txt"
-code, out = run_rl("--no-launch", "--rom", str(rom), "--ips", str(ips))
+code, out = run_rl("--no-launch", "--rom", str(rom), "--ips=" + str(ips))
 check(code == 0 and out.strip().splitlines()[-1] == "progress 1 Already built", "RecompLauncher setup, already built: " + out)
+code, out = run_rl("--no-launch", "--rom", str(english))   # the optional patch skipped: no --ips at all
+check(code == 0 and out.strip().splitlines()[-1] == "progress 1 Already built", "RecompLauncher, English ROM: " + out)
 check(ready.exists() and ready.read_text().startswith(first[0]), "ready.txt names the installed build")
 code, out = run_rl("--no-launch", "--rom", str(ips), "--ips", str(ips))
 check(code == 1 and out.startswith("wrong-input game "), "RecompLauncher wrong ROM: " + out)
@@ -147,7 +203,7 @@ check(code == 1 and out.startswith("wrong-input patch "), "RecompLauncher wrong 
 ready.unlink()
 code, out = run_rl("--rebuild", "--no-launch", "--rom", str(rom), "--ips", str(ips))
 steps = [l for l in out.splitlines() if l.startswith("progress ")]
-check(code == 0 and steps and all(0 <= float(l.split()[1]) <= 1 for l in steps) and "[" not in out,
+check(code == 0 and steps and all(0 <= float(l.split()[1]) <= 1 for l in steps) and "%]" not in out,
       "RecompLauncher progress lines: " + out)
 check(ready.exists() and builds() == first, "rebuild under RecompLauncher writes ready.txt")
 code, out = run_rl("--rom", str(rom), "--ips", str(ips))
@@ -161,8 +217,6 @@ check("--data-dir" in cmdline and str(DATA) in cmdline and "--launcher" not in c
 subprocess.run(["taskkill", "/IM", "sweet-home.exe", "/F"], capture_output=True)
 
 # Refusals: a damaged patch, an unusable data folder, a missing compiler.
-QA = ROOT / "build/qa"
-QA.mkdir(parents=True, exist_ok=True)
 bad_ips = QA / "damaged.ips"
 bad_ips.write_bytes(ips.read_bytes()[:-200])
 code, out, _ = run("--rom", str(rom), "--ips", str(bad_ips), "--no-launch")

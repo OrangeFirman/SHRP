@@ -336,11 +336,13 @@ static int inspect(const char *path) {
 
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);
+    const char *miss_path = NULL;
     const char *rom_path = NULL, *ips_path = NULL, *inspect_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
         else if (!strcmp(argv[i], "--ips") && i + 1 < argc) ips_path = argv[++i];
         else if (!strcmp(argv[i], "--diag")) diag = 1;
+        else if (!strcmp(argv[i], "--miss-log") && i + 1 < argc) miss_path = argv[++i];
         else if (!strcmp(argv[i], "--inspect") && i + 1 < argc) inspect_path = argv[++i];
     }
     if (!rom_path || !ips_path) { fprintf(stderr, "usage: --rom <file.nes> --ips <SH100.IPS> [--diag]\n"); return 2; }
@@ -350,6 +352,7 @@ int main(int argc, char **argv) {
     char error[256];
     if (!rom || !ips || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) { fprintf(stderr, "Cannot prepare the cartridge.\n"); return 1; }
     if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    if (miss_path) sh_machine_miss_start();
     if (inspect_path) return inspect(inspect_path);
     for (unsigned f = 1; f <= 6590; f++) sh_machine_frame(opening(f));
     State foyer = save();
@@ -467,6 +470,11 @@ int main(int argc, char **argv) {
     if (foyer_team) unavailable("foyer", &foyer, TEAM, 1);
     if (hall_team) unavailable("hall", &hall, TEAM, 1);
 
+    if (miss_path) {
+        int n = sh_machine_miss_write(miss_path);
+        CHECK(n >= 0, "cannot write %s", miss_path);
+        printf("Interpreted ROM addresses: %d (%s).\n", n, miss_path);
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

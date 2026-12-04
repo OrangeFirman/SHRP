@@ -1,6 +1,6 @@
 """Regenerate core/generated/ from the verified, patched cartridge.
 
-    python tools/generate.py
+    python tools/generate.py            into core/generated, or SH_GENERATED
 
 Writes the patched image to a new temporary folder under build/, runs the
 NESRecomp generator on it (build/zig/recompiler/NESRecomp.exe, or
@@ -38,7 +38,7 @@ try:
     names = sorted(p.name for p in generated.iterdir())
     if "sweet_home_cyc.c" not in names or any(not OWNED.match(n) for n in names):
         sys.exit(f"Unexpected generator output: {names}")
-    installed = ROOT / "core/generated"
+    installed = Path(os.environ.get("SH_GENERATED", ROOT / "core/generated"))
     installed.mkdir(parents=True, exist_ok=True)
     changed = 0
     for name in names:
@@ -49,6 +49,6 @@ try:
     for old in installed.iterdir():
         if OWNED.match(old.name) and old.name not in names:
             old.unlink()
-    print(f"Generated {len(names)} files into core/generated ({changed} changed).")
+    print(f"Generated {len(names)} files into {installed} ({changed} changed).")
 finally:
     shutil.rmtree(scratch, ignore_errors=True)

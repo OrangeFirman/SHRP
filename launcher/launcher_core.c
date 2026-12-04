@@ -97,6 +97,26 @@ static void log_line(const wchar_t *path, const char *fmt, ...) {
     fclose(f);
 }
 
+/* Zig's clang and Zig itself read these from the environment. Another
+ * toolchain on the player's PC (MSYS2, MinGW, Visual Studio, another Zig)
+ * can set them and mix its headers or libraries into ours: CPATH with a
+ * foreign psdk_inc breaks the C runtime build in winsock.h. The build uses
+ * only the bundled compiler, so it drops them and logs which it dropped. */
+static void isolate_compiler(const wchar_t *log_path) {
+    static const char *const names[] = {
+        "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH",
+        "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX", "CCC_OVERRIDE_OPTIONS",
+        "INCLUDE", "LIB", "LIBPATH", "EXTERNAL_INCLUDE", "CL", "_CL_",
+        "ZIG_LIB_DIR", "ZIG_LIBC", "ZIG_VERBOSE_CC", "ZIG_VERBOSE_LINK", "ZIG_DEBUG_CMD",
+        "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (!getenv(names[i])) continue;
+        log_line(log_path, "Ignoring %s from the environment.", names[i]);
+        SetEnvironmentVariableA(names[i], NULL);
+        _putenv_s(names[i], "");
+    }
+}
+
 static void report(const Report *r, int percent, const wchar_t *text) {
     if (r && r->progress) r->progress(r->ctx, percent, text);
 }
@@ -241,8 +261,17 @@ int sh_pick_folder(Launcher *l, const wchar_t *folder, wchar_t *error, size_t er
         FindClose(h);
     }
     if (!found[0][0]) {
-        _snwprintf(error, error_len, L"No supported Sweet Home ROM is in that folder. Choose the folder with the original Japanese dump.");
+        _snwprintf(error, error_len, L"No supported Sweet Home ROM is in that folder. Choose the folder with your Sweet Home (Japan) ROM: the original cartridge dump or its mapper 2 conversion, untranslated or already in English.");
         return 0;
+    }
+    size_t len;
+    uint8_t *data = read_all(found[0], &len, 4u << 20);
+    int translated = data && sh_rom_kind(data, len) == 2;
+    free(data);
+    if (translated) {   /* already in English: no patch needed */
+        wcscpy(l->rom, found[0]);
+        l->ips[0] = 0;
+        return 1;
     }
     if (!found[1][0]) {
         _snwprintf(error, error_len, L"The English patch is not in that folder. Get Patch 1.00 by Gaijin Productions, extract SH100.IPS and place it beside your ROM.");
@@ -263,7 +292,7 @@ static int compute_key(Launcher *l, wchar_t *message, size_t message_len) {
     size_t cap = 16384, used = 0;
     char *text = malloc(cap), digest[65], name[MAX_PATH * 4];
     wchar_t path[MAX_PATH];
-    used += (size_t)snprintf(text + used, cap - used, "patched=%s\nnesrecomp=%s\n", SH_PRG_SHA256, SH_NESRECOMP_REV);
+    used += (size_t)snprintf(text + used, cap - used, "patched=%s\nnesrecomp=%s\n", l->patched, SH_NESRECOMP_REV);
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
         _snwprintf(path, MAX_PATH, L"%ls\\%ls", l->install, parts[i]);
         if (!file_sha256(path, digest)) {
@@ -294,29 +323,44 @@ static int compute_key(Launcher *l, wchar_t *message, size_t message_len) {
     return 1;
 }
 
-static int prepare(const Launcher *l, ShCartridge *cart, wchar_t *message, size_t message_len) {
-    size_t rom_len, ips_len;
-    if (!l->rom[0] || !l->ips[0]) { _snwprintf(message, message_len, L"Choose your Sweet Home ROM and the English patch."); return 0; }
-    uint8_t *rom = read_all(l->rom, &rom_len, 4u << 20), *ips = read_all(l->ips, &ips_len, 1u << 20);
-    if (!rom || !ips) {
-        _snwprintf(message, message_len, L"Cannot read %ls. Check that the file still exists.", rom ? l->ips : l->rom);
-        free(rom); free(ips);
-        return 0;
+/* The IPS is read only for an untranslated ROM; a translated one needs none. */
+static int prepare(Launcher *l, ShCartridge *cart, wchar_t *message, size_t message_len) {
+    size_t rom_len, ips_len = 0;
+    l->patched[0] = 0;
+    l->prepatched = 0;
+    if (!l->rom[0]) { _snwprintf(message, message_len, L"Choose your Sweet Home ROM and the English patch."); return 0; }
+    uint8_t *rom = read_all(l->rom, &rom_len, 4u << 20), *ips = NULL;
+    if (!rom) { _snwprintf(message, message_len, L"Cannot read %ls. Check that the file still exists.", l->rom); return 0; }
+    if (sh_rom_kind(rom, rom_len) == 1) {
+        if (!l->ips[0]) {
+            free(rom);
+            _snwprintf(message, message_len, L"Now choose the English patch, SH100.IPS from Patch 1.00 by Gaijin Productions. Get it from Zophar's Domain.");
+            return 0;
+        }
+        if (!(ips = read_all(l->ips, &ips_len, 1u << 20))) {
+            free(rom);
+            _snwprintf(message, message_len, L"Cannot read %ls. Check that the file still exists.", l->ips);
+            return 0;
+        }
     }
     int ok = sh_prepare(rom, rom_len, ips, ips_len, cart);
     free(rom); free(ips);
     if (!ok) {
         to_wide(cart->error, message, message_len);
         if (strstr(cart->error, "IPS")) wcsncat(message, L" Get the English patch from Zophar's Domain.", message_len - wcslen(message) - 1);
+        return 0;
     }
-    return ok;
+    snprintf(l->patched, sizeof(l->patched), "%s", cart->version->patched_prg);
+    l->prepatched = cart->prepatched;
+    return 1;
 }
 
 int sh_verify(Launcher *l, wchar_t *message, size_t message_len) {
     static ShCartridge cart;
     if (!prepare(l, &cart, message, message_len)) return 0;
     if (!compute_key(l, message, message_len)) return 0;
-    _snwprintf(message, message_len, L"Your ROM and patch are verified.");
+    if (l->prepatched) _snwprintf(message, message_len, L"Your English ROM is verified: %hs.", cart.version->name);
+    else _snwprintf(message, message_len, L"Your ROM and patch are verified: %hs.", cart.version->name);
     return 1;
 }
 
@@ -329,9 +373,11 @@ int sh_recomplauncher(void) {
 int sh_wrong_input(const Launcher *l) {
     size_t len;
     uint8_t *data = l->rom[0] ? read_all(l->rom, &len, 4u << 20) : NULL;
-    int ok = data && sh_source_matches(data, len);
+    int kind = data ? sh_rom_kind(data, len) : 0;
     free(data);
-    if (!ok) return 1;
+    if (!kind) return 1;
+    if (kind == 2) return 0;   /* already translated: the patch does not matter */
+    int ok;
     data = l->ips[0] ? read_all(l->ips, &len, 1u << 20) : NULL;
     ok = data && sh_patch_matches(data, len);
     free(data);
@@ -458,6 +504,7 @@ int sh_build(Launcher *l, const Report *r, wchar_t *message, size_t message_len)
     snprintf(key_text, sizeof(key_text), "%.16s", l->key);
     log_line(log_path, "Sweet Home build %s", key_text);
     log_line(log_path, "%s", cart.log);
+    isolate_compiler(log_path);
     int result = SH_BUILD_FAILED;
 
     /* 1. Generate C from the patched game. The cartridge file exists only
@@ -614,8 +661,9 @@ int sh_build(Launcher *l, const Report *r, wchar_t *message, size_t message_len)
         _snwprintf(smoke_in, MAX_PATH, L"%ls\\smoke.input", staging);
         _snwprintf(smoke_out, MAX_PATH, L"%ls\\smoke.hashes", staging);
         write_all(smoke_in, zeros, sizeof(zeros), CREATE_ALWAYS);
-        _snwprintf(cmd, 32768, L"\"%ls\\sweet-home.exe\" --rom \"%ls\" --ips \"%ls\" --headless --input \"%ls\" --hash-out \"%ls\"",
-                   staging, l->rom, l->ips, smoke_in, smoke_out);
+        int n0 = _snwprintf(cmd, 32768, L"\"%ls\\sweet-home.exe\" --rom \"%ls\"", staging, l->rom);
+        if (!l->prepatched) n0 += _snwprintf(cmd + n0, 32768 - (size_t)n0, L" --ips \"%ls\"", l->ips);
+        _snwprintf(cmd + n0, 32768 - (size_t)n0, L" --headless --input \"%ls\" --hash-out \"%ls\"", smoke_in, smoke_out);
         code = run(cmd, staging, log_path, r);
         size_t len;
         char *hashes = (char *)read_all(smoke_out, &len, 1u << 20);
@@ -642,7 +690,7 @@ int sh_build(Launcher *l, const Report *r, wchar_t *message, size_t message_len)
         SYSTEMTIME st;
         GetSystemTime(&st);
         int len = snprintf(json, sizeof(json), "{\n  \"key\": \"%s\",\n  \"patchedPrgSha256\": \"%s\",\n  \"nesrecomp\": \"%s\",\n"
-                           "  \"built\": \"%04d-%02d-%02dT%02d:%02d:%02dZ\"\n}\n", l->key, SH_PRG_SHA256, SH_NESRECOMP_REV,
+                           "  \"built\": \"%04d-%02d-%02dT%02d:%02d:%02dZ\"\n}\n", l->key, l->patched, SH_NESRECOMP_REV,
                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         _snwprintf(path, MAX_PATH, L"%ls\\build.json", staging);
         if (!write_all(path, json, (size_t)len, CREATE_ALWAYS)) { result = fail(l, log_path, message, message_len, L"Could not record the build."); goto done; }
@@ -687,7 +735,8 @@ done:
 int sh_launch(const Launcher *l, const wchar_t *extra_args, wchar_t *message, size_t message_len) {
     wchar_t exe[MAX_PATH], cmd[4096];
     _snwprintf(exe, MAX_PATH, L"%ls\\sweet-home.exe", l->build);
-    int n = _snwprintf(cmd, 4096, L"\"%ls\" --rom \"%ls\" --ips \"%ls\"", exe, l->rom, l->ips);
+    int n = _snwprintf(cmd, 4096, L"\"%ls\" --rom \"%ls\"", exe, l->rom);
+    if (!l->prepatched) n += _snwprintf(cmd + n, 4096 - (size_t)n, L" --ips \"%ls\"", l->ips);
     if (custom_data) n += _snwprintf(cmd + n, 4096 - (size_t)n, L" --data-dir \"%ls\"", l->data);
     /* The game's "Quit to launcher" starts this program again. Under
      * RecompLauncher it just quits, back to RecompLauncher. */

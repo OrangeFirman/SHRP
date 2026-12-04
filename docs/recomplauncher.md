@@ -10,11 +10,11 @@ Nothing changes in what a release ships. RecompLauncher's own model for a recomp
 
 | RecompLauncher | Here |
 | --- | --- |
-| Input `game` | The player's ROM (`.nes`). No `dumps`: RecompLauncher checks NES copies only by whole-file CRC32 from No-Intro, and we identify the game by PRG hash under any header. Our launcher does the real check. |
-| Input `patch` (role `update`) | `SH100.IPS`, with its SHA-256 from `roms/manifest.json`, checked by RecompLauncher when picked. No `into` or `destination`, so it is passed by path and never copied into the install. |
-| `prepare` (Easy Setup's setup step) | `SweetHomeLauncher.exe --cli --no-launch --data-dir {data} --rom … --ips …`: verify, build if needed, no window. |
+| Input `game` | The player's ROM (`.nes`): the original cartridge or the mapper 2 conversion, untranslated or already in English ([versions.md](versions.md)). No `dumps`: RecompLauncher checks NES copies only by whole-file CRC32 from No-Intro, and we identify the game by PRG hash under any header. Our launcher does the real check. |
+| Input `patch` (role `update`, optional) | `SH100.IPS`, with its SHA-256 from `roms/manifest.json`, checked by RecompLauncher when picked. No `into` or `destination`, so it is passed by path and never copied into the install. Optional since December 5, 2026, so a player with a ROM already in English can skip it. It is passed as one argument, `--ips={input:patch}`, because RecompLauncher drops every argument that names an optional input the player skipped. An untranslated ROM with no patch is refused as `wrong-input patch`. |
+| `prepare` (Easy Setup's setup step) | `SweetHomeLauncher.exe --cli --no-launch --data-dir {data} --rom … --ips=…`: verify, build if needed, no window. |
 | `prepare.done` | `{data}/builds/ready.txt`, written when a build is installed and removed when one starts. |
-| `start` (Play) | `SweetHomeLauncher.exe --cli --data-dir {data} --rom … --ips …`: verify, then start the cached game (building first if it is missing). |
+| `start` (Play) | `SweetHomeLauncher.exe --cli --data-dir {data} --rom … --ips=…`: verify, then start the cached game (building first if it is missing). |
 | `saves` | `{data}/battery`, `{data}/states`, `{data}/settings.ini`. RecompLauncher backs these up after each session and, for players who sign in, can sync them to their account. |
 | `config` and `settings` | A few of the game's own settings from `settings.ini` (window, display mode, scaling, side fill, volume, button labels, text speed), with the in-game menu's labels and help text. Everything stays in the in-game menu too. |
 | `folders`, `actions` | The logs folder, with an "Open Logs Folder" button. |

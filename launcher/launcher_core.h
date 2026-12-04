@@ -30,6 +30,8 @@ typedef struct {
     wchar_t rom[MAX_PATH];
     wchar_t ips[MAX_PATH];
     char key[65];          /* cache key (hex) for the current inputs */
+    char patched[65];      /* the verified version's patched PRG hash */
+    int prepatched;        /* the ROM is already translated: no patch needed */
     wchar_t build[MAX_PATH]; /* builds\<key> */
 } Launcher;
 

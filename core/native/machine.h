@@ -2,9 +2,12 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "cartridge.h"
 
 int sh_machine_boot(const uint8_t *image, size_t len, const uint8_t *battery, size_t battery_len,
                     char *error, size_t error_len);
+/* The supported version that booted, or NULL before a boot. */
+const ShVersion *sh_machine_version(void);
 void sh_machine_frame(unsigned buttons);
 /* The 256x240 picture as ARGB8888 (SDL) and as RGBA bytes (matches the
  * browser core's sh_pixels for parity hashes). */
@@ -17,6 +20,10 @@ int sh_machine_battery(uint8_t out[8192]);
 const uint8_t *sh_machine_ram(void);
 /* Tests only: writes CPU RAM ($0000-$07FF) or cartridge RAM ($6000-$7FFF). */
 void sh_machine_poke(unsigned address, uint8_t value);
+/* Tests only: log the ROM addresses the interpreter runs from now on, and
+ * write them as seeds. Returns the count, or -1 if the file cannot be written. */
+void sh_machine_miss_start(void);
+int sh_machine_miss_write(const char *path);
 /* Machine state in the browser core's format: the NESRecomp state followed by
  * the shortcut state and "SHI1". Save returns a malloc'd buffer the caller
  * frees. Restore changes nothing on failure. */

@@ -19,42 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 manifest = json.loads((ROOT / "roms/manifest.json").read_text())
 
 
-def pick(env, suffix):
-    if os.environ.get(env):
-        return Path(os.environ[env])
-    found = [p for p in ROOT.iterdir() if p.suffix.lower() == suffix]
-    if len(found) != 1:
-        sys.exit(f"Set {env}: found {len(found)} {suffix} files.")
-    return found[0]
-
-
-def patched_prg():
-    rom, ips = pick("SH_ROM", ".nes").read_bytes(), pick("SH_IPS", ".ips").read_bytes()
-    n = manifest["prgBytes"]
-    for offset in (16, 528, 0):
-        prg = rom[offset:offset + n]
-        if len(prg) == n and hashlib.sha256(prg).hexdigest() == manifest["sourcePrgSha256"]:
-            break
-    else:
-        sys.exit("Unsupported source PRG.")
-    if hashlib.sha256(ips).hexdigest() != manifest["patchSha256"]:
-        sys.exit("Unsupported IPS.")
-    image = bytearray(bytes.fromhex(manifest["runtimeHeader"]) + prg)
-    pos = 5
-    while True:
-        offset = int.from_bytes(ips[pos:pos + 3], "big"); pos += 3
-        if offset == 0x454F46:
-            break
-        count = int.from_bytes(ips[pos:pos + 2], "big"); pos += 2
-        if count:
-            image[offset:offset + count] = ips[pos:pos + count]; pos += count
-        else:
-            length = int.from_bytes(ips[pos:pos + 2], "big"); value = ips[pos + 2]; pos += 3
-            image[offset:offset + length] = bytes([value]) * length
-    prg = bytes(image[16:])
-    if hashlib.sha256(prg).hexdigest() != manifest["patchedPrgSha256"]:
-        sys.exit("Patched PRG mismatch.")
-    return prg
+sys.path.insert(0, str(ROOT / "tools"))
+from cartridge import patched_prg  # noqa: E402  (either version, translated or not)
 
 
 table = re.findall(r"0x([\dA-F]{2}) \*/ \{MN_(\w+)\s*,\s*AM_(\w+),\s*(\d+)",

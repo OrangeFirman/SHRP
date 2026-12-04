@@ -10,14 +10,14 @@ The release ships no game code. The launcher verifies your files, recompiles the
 
 ## What you need
 
-- Your own dump of *Sweet Home (J)*. The launcher accepts any dump whose PRG matches the supported version, whatever its header or file name.
-- The English translation patch: [Sweet Home on Zophar's Domain](https://www.zophar.net/translations/nes/english/sweet-home.html). Choose **Patch 1.00** by Gaijin Productions, extract `SH100.IPS` and put it beside the `.nes` file. The launcher applies it in memory and never changes either file.
+- Your own dump of *Sweet Home (J)*: the original cartridge dump (MMC1) or the dump converted to mapper 2 (GoodNES tag `[hM02]`), whatever its header or file name. Each is recompiled from your own bytes ([docs/versions.md](docs/versions.md)).
+- The English translation patch, unless your ROM already has it applied: [Sweet Home on Zophar's Domain](https://www.zophar.net/translations/nes/english/sweet-home.html). Choose **Patch 1.00** by Gaijin Productions, extract `SH100.IPS` and put it beside the `.nes` file. The launcher applies it in memory and never changes either file. A ROM that already carries Patch 1.00 needs no patch file.
 
 ## Play
 
 Unzip the release and open `SweetHomeLauncher.exe` (keep the `files` folder beside it). Click **Choose game folder**, pick the folder with the ROM and the IPS, then **Play**. The first launch builds the game on your PC (one to two minutes). Later launches start it straight away. Saves, settings and the build cache live in `%LOCALAPPDATA%\SweetHomeRecomp`. To show your own picture in the launcher, put `cover.png` or `cover.jpg` beside your ROM.
 
-With [RecompLauncher](https://recomplauncher.com), install SHRP there, pick your ROM and `SH100.IPS` on its setup screen and press Play: it runs the same local build. Saves, settings and the build then live in the game's `recompdata` folder in RecompLauncher's library ([docs/recomplauncher.md](docs/recomplauncher.md)).
+With [RecompLauncher](https://recomplauncher.com), install SHRP there, pick your ROM and `SH100.IPS` on its setup screen (skip the patch if your ROM is already in English) and press Play: it runs the same local build. Saves, settings and the build then live in the game's `recompdata` folder in RecompLauncher's library ([docs/recomplauncher.md](docs/recomplauncher.md)).
 
 | | Keyboard (one hand) | Gamepad |
 | --- | --- | --- |

@@ -33,7 +33,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from native_flags import TARGET, CFLAGS  # noqa: E402
+from native_flags import TARGET, CFLAGS, identity as native_identity  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--copy-toolchain", action="store_true")
@@ -70,9 +70,7 @@ for sub in ["runtime/include", "recompiler", "toolchain", "licenses"]:
     (FILES / sub).mkdir(parents=True, exist_ok=True)
 
 # Launcher.
-identity = [f'-D{name}="{manifest[key]}"' for name, key in [
-    ("SH_SOURCE_PRG_SHA256", "sourcePrgSha256"), ("SH_PATCH_SHA256", "patchSha256"),
-    ("SH_PRG_SHA256", "patchedPrgSha256"), ("SH_RUNTIME_HEADER", "runtimeHeader"), ("SH_NESRECOMP_REV", "nesrecomp")]]
+identity = native_identity(manifest)
 includes = [f"-I{p}" for p in [ROOT / "core/native", shared / "recomp-mod-core/include", shared / "recomp-persistence-core/include"]]
 subprocess.run([str(ZIG), "cc", *TARGET, "-O2", "-std=c11", "-fno-sanitize=undefined", "-municode", "-Wl,--subsystem,windows",
                 *identity, *includes, "-o", str(OUT / "SweetHomeLauncher.exe"),

@@ -7,3 +7,18 @@ CFLAGS = TARGET + ["-O2", "-std=c11", "-fno-sanitize=undefined", "-w",
     # Same configuration as core/native/CMakeLists.txt and the browser core.
     "-DNESRECOMP_APU_OPERATION=1", "-DNESRECOMP_NATIVE_WAIT_LOOPS=1",
     "-DNESRECOMP_PPU_HLE=1", "-DNESRECOMP_PPU_NATIVE=1", "-D_CRT_SECURE_NO_WARNINGS"]
+
+
+def identity(manifest):
+    """The supported versions as -D flags for core/native/cartridge.c.
+
+    SH_V<i>_ID, _NAME, _SOURCE, _PRG and _HEADER for each version in
+    roms/manifest.json, plus the shared patch hash, save id and NESRecomp
+    revision. The C side reads up to SH_MAX_VERSIONS of them."""
+    flags = [f'-DSH_PATCH_SHA256="{manifest["patchSha256"]}"', f'-DSH_SAVE_ID="{manifest["saveId"]}"',
+             f'-DSH_NESRECOMP_REV="{manifest["nesrecomp"]}"', f'-DSH_VERSION_COUNT={len(manifest["versions"])}']
+    for i, v in enumerate(manifest["versions"]):
+        for name, key in [("ID", "id"), ("NAME", "name"), ("SOURCE", "sourcePrgSha256"),
+                          ("PRG", "patchedPrgSha256"), ("HEADER", "runtimeHeader")]:
+            flags.append(f'-DSH_V{i}_{name}="{v[key]}"')
+    return flags

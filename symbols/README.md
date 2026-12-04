@@ -36,7 +36,7 @@ Addresses below refer to the English PRG identified in the manifest. The opening
 
 The renderer checks both named state and the drawn window before placing a prompt. The wide panels read HP and item slots at the frame boundary. Other scenes keep the centered playfield.
 
-`opening-seeds.txt` contains 5,288 instruction addresses seen by the interpreter during the initial run. NESRecomp uses these addresses to discover additional compiled blocks. The file contains addresses only.
+`opening-seeds.txt` contains 7,866 instruction addresses seen by the interpreter: 5,288 from the initial run, the rest from every test suite on the original cartridge (MMC1), whose fixed bank NESRecomp does not discover by itself ([docs/versions.md](../docs/versions.md)). NESRecomp uses these addresses to discover additional compiled blocks. The file contains addresses only.
 
 
 ## Dispatch and command routines

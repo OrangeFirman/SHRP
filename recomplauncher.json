@@ -7,27 +7,28 @@
     {
       "id": "game",
       "label": "Your Sweet Home (Japan) Famicom ROM (.nes)",
-      "help": "Any dump of the supported version works, whatever its header or file name: the game data itself is checked.",
+      "help": "The original cartridge dump or its mapper 2 conversion (GoodNES tag [hM02]), whatever its header or file name. A ROM that already has Patch 1.00 applied needs no patch file.",
       "formats": [{ "type": "file", "extensions": ["nes"] }]
     },
     {
       "id": "patch",
       "label": "SH100.IPS, the English patch 1.00 by Gaijin Productions",
-      "help": "From Zophar's Domain (zophar.net/translations/nes/english/sweet-home.html): choose Patch 1.00 and extract SH100.IPS. Your files are never changed.",
+      "help": "Skip this if your ROM is already in English. Otherwise get it from Zophar's Domain (zophar.net/translations/nes/english/sweet-home.html): choose Patch 1.00 and extract SH100.IPS. Your files are never changed.",
       "role": "update",
+      "optional": true,
       "sha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
       "formats": [{ "type": "file", "extensions": ["ips"] }]
     }
   ],
   "prepare": {
     "program": ["SweetHomeLauncher.exe"],
-    "args": ["--cli", "--no-launch", "--data-dir", "{data}", "--rom", "{input:game}", "--ips", "{input:patch}"],
+    "args": ["--cli", "--no-launch", "--data-dir", "{data}", "--rom", "{input:game}", "--ips={input:patch}"],
     "label": "Recompiling the game on your PC from your files",
     "done": ["{data}/builds/ready.txt"]
   },
   "start": {
     "program": ["SweetHomeLauncher.exe"],
-    "args": ["--cli", "--data-dir", "{data}", "--rom", "{input:game}", "--ips", "{input:patch}"]
+    "args": ["--cli", "--data-dir", "{data}", "--rom", "{input:game}", "--ips={input:patch}"]
   },
   "saves": ["{data}/battery", "{data}/states", "{data}/settings.ini"],
   "config": [
@@ -81,7 +82,7 @@
     { "id": "logs", "label": "Open Logs Folder", "open": "logs" }
   ],
   "exit_codes": {
-    "1": "Your ROM or patch isn't the supported version. Pick them again on the game's page.",
+    "1": "Your ROM or patch isn't a supported version, or an untranslated ROM has no patch. Pick them again on the game's page.",
     "3": "Building the game failed. The log is logs\\last-build.log in the game's data folder.",
     "4": "The game could not start. Set it up again on the game's page."
   },

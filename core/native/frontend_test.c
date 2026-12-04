@@ -198,6 +198,7 @@ static int prompt_matches(int is_pad, int code, int family) {
 
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);
+    const char *miss_path = NULL;
     const char *rom_path = NULL, *ips_path = NULL, *data = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
@@ -206,18 +207,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--captures") && i + 1 < argc) capture_dir = argv[++i];
         else if (!strcmp(argv[i], "--fixture") && i + 1 < argc) fixture_path = argv[++i];
         else if (!strcmp(argv[i], "--update-fixture")) update_fixture = 1;
+        else if (!strcmp(argv[i], "--miss-log") && i + 1 < argc) miss_path = argv[++i];
         else { fprintf(stderr, "Unknown argument %s\n", argv[i]); return 2; }
     }
     if (!rom_path || !ips_path || !data) { fprintf(stderr, "usage: --rom --ips --data-dir [--captures dir] [--fixture file [--update-fixture]]\n"); return 2; }
     if (capture_dir) sh_mkdir(capture_dir);
     fe_test_clock = 1796083200;   /* 2026-12-01 00:00 UTC */
-    if (fixture_path && !update_fixture) { size_t n; fixture_in = (char *)read_file(fixture_path, &n); if (fixture_in) fixture_in = realloc(fixture_in, n + 1), fixture_in[n] = 0; }
-
     size_t rom_len, ips_len;
     uint8_t *rom = read_file(rom_path, &rom_len), *ips = read_file(ips_path, &ips_len);
     static ShCartridge cart;
     char error[512], data_dir[1024];
     if (!rom || !ips || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) { fprintf(stderr, "Cannot prepare the cartridge.\n"); return 1; }
+    static char versioned[1024];
+    if (fixture_path) { sh_version_file(cart.version, fixture_path, versioned, sizeof(versioned)); fixture_path = versioned; }
+    if (fixture_path && !update_fixture) { size_t n; fixture_in = (char *)read_file(fixture_path, &n); if (fixture_in) fixture_in = realloc(fixture_in, n + 1), fixture_in[n] = 0; }
+    CHECK(!fixture_path || update_fixture || fixture_in, "cannot read %s", fixture_path);
     if (!sh_data_dir(data, data_dir, sizeof(data_dir), error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
 
     /* ---- Units: bindings and settings files ---- */
@@ -278,6 +282,7 @@ int main(int argc, char **argv) {
 
     /* ---- Boot to the foyer ---- */
     if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    if (miss_path) sh_machine_miss_start();
     char battery_path[1100];
     sh_battery_path(data_dir, battery_path, sizeof(battery_path));
     FeConfig config = {data_dir, "C:/nowhere/SweetHomeLauncher.exe", cart.image, sizeof(cart.image), battery_path, NULL};
@@ -851,6 +856,11 @@ int main(int argc, char **argv) {
         CHECK(!capture_mismatches, "%d of %d captures differ from %s", capture_mismatches, captures, fixture_path);
     }
     free(foyer);
+    if (miss_path) {
+        int n = sh_machine_miss_write(miss_path);
+        CHECK(n >= 0, "cannot write %s", miss_path);
+        printf("Interpreted ROM addresses: %d (%s).\n", n, miss_path);
+    }
     printf("%d checks, %d failures, %d captures\n", checks, failures, captures);
     return failures ? 1 : 0;
 }

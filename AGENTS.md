@@ -19,7 +19,7 @@ A native Windows build of Sweet Home produced by genuine local recompilation, wi
 
 The user runs the launcher and selects their Sweet Home ROM and the English translation IPS. The launcher verifies the inputs, applies the patch in memory, runs NESRecomp and a bundled C compiler locally, and launches the resulting game. The launcher never modifies, redistributes, or uploads either file.
 
-Recompilation supports exactly one game version: the PRG whose patched hash is in the manifest. Every hook targets fixed addresses in that PRG. The launcher recompiles the user's copy of that version. It is not a general NES recompiler for arbitrary ROMs, and must not be described as one.
+Recompilation supports only the game versions whose patched PRG hashes are in the manifest: the original cartridge (MMC1) and its mapper 2 conversion (`docs/versions.md`). After patching they differ only in 63 bytes of bank-switch and reset code, so every hook targets the same fixed addresses in both. The launcher recompiles the user's copy of whichever version it is. It is not a general NES recompiler for arbitrary ROMs, and must not be described as one.
 
 ## Current state (December 1, 2026)
 
@@ -59,23 +59,23 @@ The current workspace files identify the local inputs only. They are not the can
 
 - `Sweet Home (J) [p1][hM02].nes`, SHA-256 `947883862122F0C307E10565103E3380BDC8C0ADB7E69BCAC51B7A138CA83A3D`
 - `SH100.IPS`, SHA-256 `2E005414ACBD462DAF7B1D40F945E63B4BE9DC35797E9F823E2D8A2EBB20C63F`
+- `roms/Sweet Home (Japan).nes`, the original cartridge (MMC1), SHA-256 `4AB0F043D4D0BDAD1FD99BFD346C74FD086161909BEAE78DB85635124D152E48`
 
-Treat both as immutable source inputs. Do not overwrite, patch, rename, or upload them.
+Treat them as immutable source inputs. Do not overwrite, patch, rename, or upload them.
 
 Canonical identity is the PRG bytes with the header stripped. The manifest (`roms/manifest.json`) records:
 
-- PRG hash of the supported source
+- For each supported version (`versions`): the PRG hash of the source and of the patched result, which is the input to recompilation
 - IPS file hash
-- PRG hash of the patched result, which is the input to recompilation
 - The header the file claims (mapper, PRG RAM, mirroring) and the header used in memory, with the reason for every difference
 - The mapper as confirmed from the code's actual bank-switch writes, not from the header
 
 Launch sequence:
 
 1. Read the selected files and normalize the header in memory. Log the transformation.
-2. Hash the source PRG. Accept any dump whose PRG matches the manifest.
-3. Verify the IPS hash, then apply it in memory.
-4. Hash the patched PRG and compare it to the manifest.
+2. Hash the source PRG. Accept any dump whose PRG matches a version's source or patched hash in the manifest. A ROM that matches a patched hash already carries the translation and needs no IPS.
+3. For an untranslated ROM, verify the IPS hash, then apply it in memory.
+4. Hash the patched PRG and compare it to that version's patched hash.
 5. On any mismatch, refuse to continue with an actionable message. Never recompile or run a variant whose patched hash differs, even if it appears to work.
 6. Build or reuse the cached game (see the launcher section). The game executable embeds the patched PRG hash at build time and checks it again at boot.
 
@@ -303,11 +303,12 @@ Save states carry a format version, a core compatibility identifier, and the pat
 - Status (December 2, 2026): in progress.
   - Release layout and zip as required: `tools/package_native.py --zip` writes `SweetHomeRecomp-<VERSION>-win64.zip` with the launcher, README and `files\` at its root. `tools/build_zig.py --runtime-only` and `tools/fetch_zig.py` build it without a ROM; CI does that on every push.
   - Launcher redesign: a dark window with the owner's SHRP cover art (`docs/art.md`), owner-drawn controls and a dark title bar. A player's `cover.png`/`.jpg` replaces the picture. Our own pixel-art icon is in the launcher and in every game the launcher builds.
-  - Tests: `tests/launcher.py` 39 of 39, including a damaged patch, an unusable data folder, a missing compiler and the RecompLauncher mode; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
+  - Tests: `tests/launcher.py` 51 of 51, including a damaged patch, compiler variables from another toolchain, English ROMs without an IPS, the original cartridge, an unusable data folder, a missing compiler and the RecompLauncher mode; `tests/release.py` checks the zip and runs the launcher tests from the unpacked copy.
   - The repository is public at `github.com/OrangeFirman/SHRP`, with NESRecomp as a submodule at the pinned revision.
   - Our own code is MIT (`LICENSE`).
-  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. Version 0.3.0, December 4, 2026, adds RecompLauncher support after the owner tested it through RecompLauncher. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
+  - Version 0.1.0 released December 3, 2026, after about an hour of owner playtesting, without legal review (owner decision). Version 0.2.0, the same day, adds the explored-rooms map after the owner tried it. Version 0.3.0, December 4, 2026, adds RecompLauncher support after the owner tested it through RecompLauncher. Version 0.3.1, December 5, 2026, after a player's report: the original cartridge (MMC1) and already-translated ROMs are accepted, and the build ignores other toolchains' compiler variables. A tag `vX.Y.Z` that matches `VERSION` makes CI build the zip and publish it as a GitHub release, with `docs/release-notes/X.Y.Z.md` as its notes.
   - Owner decisions (December 3, 2026): no legal review, because the release ships no game files and no copyrighted art; the cover art is AI-generated, with no author to credit (`docs/art.md`).
+  - December 5, 2026, after a player's report: the build drops compiler environment variables such as `CPATH` (a foreign `winsock.h` broke a player's build), and the original cartridge (MMC1) and already-translated ROMs are accepted (`docs/versions.md`).
   - Open: a clean machine, full disk, unsupported controllers, interrupted saves.
 
 ## Acceptance criteria
@@ -412,13 +413,14 @@ Defaults, unless the owner changes them:
 - Settings: runtime-drawn in-game menu, fully usable with a gamepad
 - Controls (owner layout, December 1, 2026): gamepad Start opens the menu, View/Share/Minus pauses (the explored-rooms map since December 3, 2026), Y Look, X Items, RB Invite, LB next character (hold for the wheel), RT fast-forward; the game's Start and Select on the stick clicks, and Confirm also starts the game at the title. The keyboard plays with the left hand (Select G, quick load F3). Notes in `docs/frontend.md`, "Controls".
 - Confirm during a room change (game mode 5) runs it fast with no input (owner request); the result is identical.
-- Translation: user-supplied IPS applied in memory
+- Translation: user-supplied IPS applied in memory, or a ROM that already carries Patch 1.00
+- Supported versions (owner decision, December 5, 2026): the original cartridge (MMC1) and the mapper 2 conversion (`[hM02]`), each recompiled from the player's own bytes, untranslated or already translated. They share battery saves (`saveId`); save states stay per version. Tests keep one set of picture references per version (`sh_version_file`), because MMC1 bank switching shifts timing by a few frames. `docs/versions.md`.
 - Explored-rooms map (owner decisions, December 3, 2026): View/T opens it over the frozen game in place of plain pause; only visited rooms; teammates and locked doors shown; an optional Wide panel, off by default. The floor plan follows StarFighters76's GameFAQs maps (credited on screen; the maps are never committed or shipped). The visited record follows the game's own save and travels in save-state slots. `docs/map.md`, `symbols/rooms.md`.
 - Wide rendering: procedural fill, plus a scene-table UI layout with a 16:9 safe area
 - Save states: versioned, as files in the local data directory, multiple named slots
 - Browser player: removed December 1, 2026 (owner decision)
 - First target: Windows 11 x64
-- RecompLauncher support (owner decision, December 4, 2026): `recomplauncher.json` at the repository root, copied to the top of every release zip. Its setup step and Play both run `SweetHomeLauncher.exe --cli` with the player's ROM and IPS. Only when RecompLauncher starts it (`RECOMPLAUNCHER=1`) does the launcher keep the cache, saves and settings in RecompLauncher's `{data}` folder (`recompdata` inside its install of the game), print RecompLauncher's progress and `wrong-input` lines, and start the game without Quit to launcher. Everything else is unchanged. `docs/recomplauncher.md`.
+- RecompLauncher support (owner decision, December 4, 2026): `recomplauncher.json` at the repository root, copied to the top of every release zip. Its setup step and Play both run `SweetHomeLauncher.exe --cli` with the player's ROM and IPS. The IPS is optional there (December 5, 2026), passed as `--ips=<file>` so that skipping it drops the whole argument. Only when RecompLauncher starts it (`RECOMPLAUNCHER=1`) does the launcher keep the cache, saves and settings in RecompLauncher's `{data}` folder (`recompdata` inside its install of the game), print RecompLauncher's progress and `wrong-input` lines, and start the game without Quit to launcher. Everything else is unchanged. `docs/recomplauncher.md`.
 - License for our own code: MIT (owner decision, December 2, 2026). It excludes NESRecomp, other third-party components, the SHRP artwork, the game and the patch (`LICENSE`, scope note). Releases stay free and non-commercial because NESRecomp's license requires it.
 
 Open decisions that need explicit notes first:

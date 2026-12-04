@@ -6,8 +6,10 @@
  * unit, including the generated code, calls this definition instead. Calls
  * inside hw_machine.c reach the original directly, which matches --wrap.
  *
- * This dump retains the copier mirroring registers alongside its UxROM PRG
- * latch. The NESRecomp bus has already synchronized the PPU to this write. */
+ * The mapper 2 conversion ([hM02]) keeps the copier mirroring registers
+ * alongside its UxROM PRG latch. The original cartridge (MMC1) never writes
+ * them, so this never fires there (docs/versions.md). The NESRecomp bus has
+ * already synchronized the PPU to this write. */
 #include <stdint.h>
 #include "hw_internal.h"
 

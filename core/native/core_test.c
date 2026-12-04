@@ -4,6 +4,11 @@
  *   sweet-home-test.exe --rom <file.nes> --ips <SH100.IPS> --data-dir <scratch folder>
  *       [--foreign-state <states/test.state written by another build>]
  *       [--golden tests/fixtures/frames.json]   pictures recorded on the opening route
+ *       [--update-golden]   record this version's file instead (the frames listed in --golden)
+ *       [--miss-log <file>]   ROM addresses the interpreter ran, as seeds (docs/versions.md)
+ *
+ * Another version than the first reads its own golden file, frames-<id>.json
+ * (sh_version_file): its timing differs (docs/versions.md).
  *
  * Shortcuts, prompts, menus and the wide layout have their own suites
  * (actions_test.c, frontend_test.c, layout_test.c). The golden frames were
@@ -90,35 +95,21 @@ static void expect_refused(const char *good, const char *bad, size_t offset, int
 
 int main(int argc, char **argv) {
     const char *golden_path = NULL;
-    const char *rom_path = NULL, *ips_path = NULL, *data_override = NULL, *foreign = NULL;
-    for (int i = 1; i + 1 < argc; i += 2) {
-        if (!strcmp(argv[i], "--rom")) rom_path = argv[i + 1];
-        else if (!strcmp(argv[i], "--foreign-state")) foreign = argv[i + 1];
-        else if (!strcmp(argv[i], "--ips")) ips_path = argv[i + 1];
-        else if (!strcmp(argv[i], "--data-dir")) data_override = argv[i + 1];
-        else if (!strcmp(argv[i], "--golden")) golden_path = argv[i + 1];
+    const char *rom_path = NULL, *ips_path = NULL, *data_override = NULL, *foreign = NULL, *miss_path = NULL;
+    int update_golden = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--update-golden")) { update_golden = 1; continue; }
+        if (i + 1 >= argc) break;
+        if (!strcmp(argv[i], "--rom")) rom_path = argv[++i];
+        else if (!strcmp(argv[i], "--foreign-state")) foreign = argv[++i];
+        else if (!strcmp(argv[i], "--ips")) ips_path = argv[++i];
+        else if (!strcmp(argv[i], "--data-dir")) data_override = argv[++i];
+        else if (!strcmp(argv[i], "--golden")) golden_path = argv[++i];
+        else if (!strcmp(argv[i], "--miss-log")) miss_path = argv[++i];
     }
     if (!rom_path || !ips_path || !data_override) {
         fprintf(stderr, "usage: sweet-home-test --rom <file.nes> --ips <SH100.IPS> --data-dir <scratch folder>\n");
         return 2;
-    }
-    /* Golden frames: {"frame": "sha256 of the RGBA picture", ...}. They were
-     * recorded on the WebAssembly core, which matched the native one on every
-     * frame until the browser build was removed (docs/native-build.md). */
-    unsigned golden_frame[64];
-    char golden_hash[64][65];
-    int golden_count = 0, golden_matched = 0;
-    if (golden_path) {
-        size_t n;
-        char *json = (char *)read_file(golden_path, &n);
-        if (!json) { fprintf(stderr, "Cannot read %s\n", golden_path); return 2; }
-        json = realloc(json, n + 1); json[n] = 0;
-        for (char *q = json; golden_count < 64 && (q = strchr(q, '"')); ) {
-            unsigned f; char h[65];
-            if (sscanf(q, "\"%u\": \"%64[0-9a-f]\"", &f, h) == 2) { golden_frame[golden_count] = f; strcpy(golden_hash[golden_count++], h); q = strchr(q + 1, ','); if (!q) break; }
-            else q++;
-        }
-        free(json);
     }
     uint8_t rom_before[32], ips_before[32], rom_after[32], ips_after[32];
     digest(rom_path, rom_before);
@@ -130,6 +121,29 @@ int main(int argc, char **argv) {
     if (!rom || !ips || !sh_prepare(rom, rom_len, ips, ips_len, &cart)) {
         fprintf(stderr, "Cannot prepare the cartridge: %s\n", cart.error);
         return 1;
+    }
+    /* Golden frames: {"frame": "sha256 of the RGBA picture", ...}. They were
+     * recorded on the WebAssembly core, which matched the native one on every
+     * frame until the browser build was removed (docs/native-build.md).
+     * Another version's file was recorded on this core (docs/versions.md). */
+    unsigned golden_frame[64];
+    char golden_hash[64][65];
+    int golden_count = 0, golden_matched = 0;
+    char golden_file[1024] = "";
+    if (golden_path) {
+        size_t n;
+        /* --update-golden takes the frame list from the first version's file. */
+        sh_version_file(cart.version, golden_path, golden_file, sizeof(golden_file));
+        const char *source = update_golden ? golden_path : golden_file;
+        char *json = (char *)read_file(source, &n);
+        if (!json) { fprintf(stderr, "Cannot read %s\n", source); return 2; }
+        json = realloc(json, n + 1); json[n] = 0;
+        for (char *q = json; golden_count < 64 && (q = strchr(q, '"')); ) {
+            unsigned f; char h[65];
+            if (sscanf(q, "\"%u\": \"%64[0-9a-f]\"", &f, h) == 2) { golden_frame[golden_count] = f; strcpy(golden_hash[golden_count++], h); q = strchr(q + 1, ','); if (!q) break; }
+            else q++;
+        }
+        free(json);
     }
 
     /* Source identity: headerless and trainer-sized prefixes are accepted. */
@@ -145,7 +159,7 @@ int main(int argc, char **argv) {
         CHECK(strstr(other.log, "headerless") != NULL, "headerless log: %s", other.log);
         variant[528 + 100] ^= 1;
         CHECK(!sh_prepare(variant, SH_PRG_BYTES + 528, ips, ips_len, &other) &&
-              strstr(other.error, "Unsupported source PRG"), "altered PRG accepted");
+              strstr(other.error, "Unsupported ROM"), "altered PRG accepted");
         free(variant);
         uint8_t ips_fixture[] = {'P','A','T','C','H',0,0,0x10,0,0,0,3,0xaa,'E','O','F'};
         uint8_t image[20] = {0};
@@ -153,12 +167,26 @@ int main(int argc, char **argv) {
               image[16] == 0xaa && image[18] == 0xaa && image[19] == 0, "IPS repeated-byte record");
         CHECK(!sh_apply_ips(image, 20, ips_fixture, 13, error, sizeof(error)) && strstr(error, "Truncated"),
               "truncated IPS accepted");
+        /* A ROM that already carries the patch needs no IPS, under any
+         * header, and an untranslated one asks for it. */
+        CHECK(cart.version && !cart.prepatched && sh_rom_kind(rom, rom_len) == 1, "untranslated dump identified");
+        CHECK(sh_prepare(cart.image, SH_IMAGE_BYTES, NULL, 0, &other) && other.prepatched && other.version == cart.version &&
+              !memcmp(other.image, cart.image, SH_IMAGE_BYTES), "translated ROM without IPS refused: %s", other.error);
+        CHECK(sh_prepare(cart.image + 16, SH_PRG_BYTES, ips, ips_len, &other) && other.prepatched &&
+              !memcmp(other.image, cart.image, SH_IMAGE_BYTES), "headerless translated ROM with an IPS: %s", other.error);
+        CHECK(sh_rom_kind(cart.image, SH_IMAGE_BYTES) == 2, "translated ROM identified");
+        CHECK(!sh_prepare(rom, rom_len, NULL, 0, &other) && strstr(other.error, "not translated"),
+              "untranslated ROM without IPS: %s", other.error);
+        printf("Version: %s, %s.\n", cart.version->id, cart.version->name);
     }
     free(rom);
     free(ips);
 
     CHECK(sh_data_dir(data_override, data_dir, sizeof(data_dir), error, sizeof(error)), "data dir: %s", error);
     CHECK(sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error)), "boot: %s", error);
+    /* --miss-log: the ROM instructions the interpreter ran, as generator seeds
+     * (`4k:BB:AAAA count`, game.toml cycle_seed_file). */
+    if (miss_path) sh_machine_miss_start();
     {
         uint8_t wrong[SH_IMAGE_BYTES];
         memcpy(wrong, cart.image, sizeof(wrong));
@@ -178,6 +206,7 @@ int main(int argc, char **argv) {
                 uint8_t h[32]; char hex[65];
                 rmod_sha256_compute(sh_machine_rgba(), 256 * 240 * 4, h);
                 sh_hex(h, 32, hex);
+                if (update_golden) strcpy(golden_hash[g], hex);
                 CHECK(!strcmp(hex, golden_hash[g]), "golden frame %u", f);
                 golden_matched += !strcmp(hex, golden_hash[g]);
             }
@@ -240,7 +269,7 @@ int main(int argc, char **argv) {
         expect_refused(path, bad, 0, 0, "not a Sweet Home save state");
         expect_refused(path, bad, 8, 0, "file format version");
         expect_refused(path, bad, 20, 0, "different build of the game core");
-        expect_refused(path, bad, 80, 0, "different patched game");
+        expect_refused(path, bad, 80, 0, "another version of the game");
         expect_refused(path, bad, 200 + 1000, 0, "damaged");
         expect_refused(path, bad, 200 + 1000, 1, "incomplete");
         expect_refused(path, bad, 40, 1, "not a Sweet Home save state");
@@ -282,7 +311,18 @@ int main(int argc, char **argv) {
     CHECK(!memcmp(rom_before, rom_after, 32) && !memcmp(ips_before, ips_after, 32), "source files changed during the run");
     free(checkpoint);
     free(menu);
-    if (golden_count) printf("Golden frames: %d of %d match.\n", golden_matched, golden_count);
+    if (golden_count && update_golden) {
+        FILE *gf = fopen(golden_file, "wb");
+        for (int g = 0; gf && g < golden_count; g++)
+            fprintf(gf, "%s  \"%u\": \"%s\"%s", g ? "" : "{\n", golden_frame[g], golden_hash[g], g + 1 < golden_count ? ",\n" : "\n}\n");
+        CHECK(gf && !fclose(gf), "cannot write %s", golden_file);
+        printf("Wrote %d golden frames to %s\n", golden_count, golden_file);
+    } else if (golden_count) printf("Golden frames: %d of %d match (%s).\n", golden_matched, golden_count, golden_file);
+    if (miss_path) {
+        int n = sh_machine_miss_write(miss_path);
+        CHECK(n >= 0, "cannot write %s", miss_path);
+        printf("Interpreted ROM addresses: %d (%s).\n", n, miss_path);
+    }
     printf("%d of %d checks passed. Audio peak %ld over %llu samples. Compiled share %.6f.\n",
            checks - failures, checks, peak, samples, share);
     return failures ? 1 : 0;

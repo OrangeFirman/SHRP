@@ -265,6 +265,7 @@ static void check_scene(const char *scene_name, int expect_scene) {
 
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);
+    const char *miss_path = NULL;
     const char *rom_path = NULL, *ips_path = NULL, *data = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--rom") && i + 1 < argc) rom_path = argv[++i];
@@ -273,18 +274,23 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--captures") && i + 1 < argc) capture_dir = argv[++i];
         else if (!strcmp(argv[i], "--fixture") && i + 1 < argc) fixture_path = argv[++i];
         else if (!strcmp(argv[i], "--update-fixture")) update_fixture = 1;
+        else if (!strcmp(argv[i], "--miss-log") && i + 1 < argc) miss_path = argv[++i];
     }
     if (!rom_path || !ips_path || !data) { fprintf(stderr, "usage: --rom --ips --data-dir [--captures dir] [--fixture file [--update-fixture]]\n"); return 2; }
     if (capture_dir) sh_mkdir(capture_dir);
-    if (fixture_path && !update_fixture) { size_t n; fixture_in = (char *)read_file(fixture_path, &n); if (fixture_in) { fixture_in = realloc(fixture_in, n + 1); fixture_in[n] = 0; } }
     composed = malloc((size_t)2560 * 720 * 4);
     size_t rl, il;
     uint8_t *rom = read_file(rom_path, &rl), *ips = read_file(ips_path, &il);
     static ShCartridge cart;
     char error[512], data_dir[1024];
     if (!rom || !ips || !sh_prepare(rom, rl, ips, il, &cart)) { fprintf(stderr, "Cannot prepare the cartridge.\n"); return 1; }
+    static char versioned[1024];
+    if (fixture_path) { sh_version_file(cart.version, fixture_path, versioned, sizeof(versioned)); fixture_path = versioned; }
+    if (fixture_path && !update_fixture) { size_t n; fixture_in = (char *)read_file(fixture_path, &n); if (fixture_in) { fixture_in = realloc(fixture_in, n + 1); fixture_in[n] = 0; } }
+    CHECK(!fixture_path || update_fixture || fixture_in, "cannot read %s", fixture_path);
     if (!sh_data_dir(data, data_dir, sizeof(data_dir), error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
     if (!sh_machine_boot(cart.image, sizeof(cart.image), NULL, 0, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    if (miss_path) sh_machine_miss_start();
     FeConfig config = {data_dir, NULL, cart.image, sizeof(cart.image), NULL, NULL};
     CHECK(fe_init(&config, error, sizeof(error)), "fe_init: %s", error);
     fe_update(1000);
@@ -417,6 +423,11 @@ int main(int argc, char **argv) {
         if (f) { fwrite(fixture_out, 1, fixture_len, f); fclose(f); printf("Wrote %d capture hashes to %s\n", captures, fixture_path); }
     } else if (fixture_in) CHECK(!mismatches, "%d of %d captures differ from %s", mismatches, captures, fixture_path);
     fe_shutdown();
+    if (miss_path) {
+        int n = sh_machine_miss_write(miss_path);
+        CHECK(n >= 0, "cannot write %s", miss_path);
+        printf("Interpreted ROM addresses: %d (%s).\n", n, miss_path);
+    }
     printf("%d checks, %d failures, %d captures\n", checks, failures, captures);
     return failures ? 1 : 0;
 }

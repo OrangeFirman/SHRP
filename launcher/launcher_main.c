@@ -2,8 +2,10 @@
  * line for tests.
  *
  *   SweetHomeLauncher.exe [--data-dir D]
- *   SweetHomeLauncher.exe --cli [--data-dir D] [--rom R --ips I | --folder F]
+ *   SweetHomeLauncher.exe --cli [--data-dir D] [--rom R [--ips I] | --folder F]
  *       [--forget] [--clear-cache] [--rebuild] [--no-launch] [--game-args "..."]
+ *
+ * A ROM already in English needs no --ips. Options take "--ips I" or "--ips=I".
  *
  * Exit codes in --cli: 0 ready or launched, 1 inputs refused, 2 usage,
  * 3 build failed, 4 launch failed.
@@ -45,16 +47,27 @@ static void cli_progress(void *ctx, int percent, const wchar_t *text) {
     out(line);
 }
 
+/* An option's value, as "--ips PATH" or "--ips=PATH". RecompLauncher passes
+ * the second form: it leaves the whole argument out when the player skipped an
+ * optional file (recomplauncher.json, the patch). */
+static const wchar_t *option(int argc, wchar_t **argv, int *i, const wchar_t *name) {
+    size_t n = wcslen(name);
+    if (wcsncmp(argv[*i], name, n)) return NULL;
+    if (argv[*i][n] == L'=') return argv[*i] + n + 1;
+    if (!argv[*i][n] && *i + 1 < argc) return argv[++*i];
+    return NULL;
+}
+
 static int cli(int argc, wchar_t **argv) {
-    const wchar_t *data = NULL, *rom = NULL, *ips = NULL, *folder = NULL, *game_args = NULL;
+    const wchar_t *data = NULL, *rom = NULL, *ips = NULL, *folder = NULL, *game_args = NULL, *v;
     int forget = 0, clear = 0, rebuild = 0, launch = 1;
     for (int i = 1; i < argc; i++) {
         if (!wcscmp(argv[i], L"--cli")) continue;
-        if (!wcscmp(argv[i], L"--data-dir") && i + 1 < argc) data = argv[++i];
-        else if (!wcscmp(argv[i], L"--rom") && i + 1 < argc) rom = argv[++i];
-        else if (!wcscmp(argv[i], L"--ips") && i + 1 < argc) ips = argv[++i];
-        else if (!wcscmp(argv[i], L"--folder") && i + 1 < argc) folder = argv[++i];
-        else if (!wcscmp(argv[i], L"--game-args") && i + 1 < argc) game_args = argv[++i];
+        if ((v = option(argc, argv, &i, L"--data-dir"))) data = v;
+        else if ((v = option(argc, argv, &i, L"--rom"))) rom = v;
+        else if ((v = option(argc, argv, &i, L"--ips"))) ips = v;
+        else if ((v = option(argc, argv, &i, L"--folder"))) folder = v;
+        else if ((v = option(argc, argv, &i, L"--game-args"))) game_args = v;
         else if (!wcscmp(argv[i], L"--forget")) forget = 1;
         else if (!wcscmp(argv[i], L"--clear-cache")) clear = 1;
         else if (!wcscmp(argv[i], L"--rebuild")) rebuild = 1;
@@ -288,7 +301,10 @@ static void paint_field(HDC dc, int y, const wchar_t *path) {
     t.left += S(12);
     t.right -= S(verified ? 32 : 12);
     if (!path[0]) {
-        text(dc, L"Not chosen", t, f_body, C_FAINT, DT_SINGLELINE | DT_VCENTER);
+        /* The patch field of a ROM that is already in English. */
+        int not_needed = verified && launcher.prepatched && path == launcher.ips;
+        text(dc, not_needed ? L"Not needed: your ROM is already in English" : L"Not chosen", t, f_body, C_FAINT,
+             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         return;
     }
     /* The file name, then its folder, shortened in the middle. */
@@ -456,9 +472,16 @@ static void refresh(void) {
     sh_settings_save(&launcher);
     EnableWindow(item(IDC_PLAY), TRUE);
     EnableWindow(item(IDC_REBUILD), TRUE);
-    if (sh_build_ready(&launcher)) set_status(L"Your ROM and patch are verified. Ready to play.", ST_OK);
-    else set_status(L"Your ROM and patch are verified. Play builds the game on this computer first. "
-                    L"That takes about half a minute, plus a minute the very first time.", ST_PLAIN);
+    const wchar_t *ok = launcher.prepatched ? L"Your English ROM is verified." : L"Your ROM and patch are verified.";
+    wchar_t line[300];
+    if (sh_build_ready(&launcher)) {
+        _snwprintf(line, 300, L"%ls Ready to play.", ok);
+        set_status(line, ST_OK);
+    } else {
+        _snwprintf(line, 300, L"%ls Play builds the game on this computer first. "
+                   L"That takes about half a minute, plus a minute the very first time.", ok);
+        set_status(line, ST_PLAIN);
+    }
     load_hero();
 }
 

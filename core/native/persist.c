@@ -6,9 +6,16 @@
 #include "utf8_path.h"
 #include "recomp_persistence/atomic_file.h"
 #include "recomp_mod/sha256.h"
+#include "machine.h"
 
 #define HEADER_BYTES (8 + 4 + 64 + 64 + 8 + 32)
 static const char magic[8] = {'S','H','S','T','A','T','E',0};
+
+/* A state belongs to the version that booted: its patched PRG hash. */
+static const char *state_prg(void) {
+    const ShVersion *v = sh_machine_version();
+    return v ? v->patched_prg : "0000000000000000000000000000000000000000000000000000000000000000";
+}
 
 static int ensure_dir(const char *path, char *error, size_t error_len) {
     if (sh_mkdir(path) == 0 || errno == EEXIST) return 1;
@@ -34,8 +41,9 @@ int sh_data_dir(const char *override, char *out, size_t out_len, char *error, si
 }
 
 void sh_battery_path(const char *data_dir, char *out, size_t out_len) {
-    /* Battery saves follow the patched PRG, like the browser's storage key. */
-    snprintf(out, out_len, "%s/battery/%.16s.sav", data_dir, SH_PRG_SHA256);
+    /* One battery save for every version (roms/manifest.json, saveId): the
+     * first version's patched PRG hash, as the browser's storage key was. */
+    snprintf(out, out_len, "%s/battery/%.16s.sav", data_dir, SH_SAVE_ID);
 }
 
 void sh_state_path(const char *data_dir, const char *name, char *out, size_t out_len) {
@@ -99,7 +107,7 @@ int sh_state_write(const char *path, const uint8_t *payload, size_t len, char *e
     memcpy(file, magic, 8);
     put_le(file + 8, SH_STATE_FORMAT, 4);
     memcpy(file + 12, SH_CORE_ID, strlen(SH_CORE_ID) < 64 ? strlen(SH_CORE_ID) : 64);
-    memcpy(file + 76, SH_PRG_SHA256, 64);
+    memcpy(file + 76, state_prg(), 64);
     put_le(file + 140, len, 8);
     rmod_sha256_compute(payload, len, file + 148);
     memcpy(file + HEADER_BYTES, payload, len);
@@ -126,7 +134,7 @@ int sh_state_read(const char *path, uint8_t **payload, size_t *len, char *error,
     else {
         memcpy(field, file + 12, 64);
         if (strcmp(field, SH_CORE_ID)) problem = "Made by a different build of the game core.";
-        else if (memcmp(file + 76, SH_PRG_SHA256, 64)) problem = "This state is from a different patched game.";
+        else if (memcmp(file + 76, state_prg(), 64)) problem = "This state is from another version of the game.";
         else if (get_le(file + 140, 8) != size - HEADER_BYTES) problem = "This state is incomplete.";
         else {
             rmod_sha256_compute(file + HEADER_BYTES, size - HEADER_BYTES, hash);

@@ -33,19 +33,23 @@ int sh_machine_mirroring(void) { return (int)hw_cart.mirroring; }
 
 static int16_t pcm[2048];
 static uint8_t rgba[256 * 240 * 4];
+static const ShVersion *booted;
+
+const ShVersion *sh_machine_version(void) { return booted; }
 
 int sh_machine_boot(const uint8_t *image, size_t len, const uint8_t *battery, size_t battery_len,
                     char *error, size_t error_len) {
-    uint8_t hash[32];
-    char id[65];
     if (len != SH_IMAGE_BYTES) { snprintf(error, error_len, "Unexpected cartridge size."); return 0; }
-    rmod_sha256_compute(image + 16, len - 16, hash);
-    sh_hex(hash, 32, id);
-    /* The executable embeds the patched PRG hash it was compiled from. */
-    if (strcmp(id, SH_PRG_SHA256)) { snprintf(error, error_len, "This build was compiled from a different patched PRG. Rebuild."); return 0; }
-    if (!cyc_load_ines(image, len) || cyc_prg_hash() != cyc_native_prg_hash) {
-        snprintf(error, error_len, "The machine refused the cartridge."); return 0;
+    /* One of the supported translated versions, and the one this executable's
+     * generated code was compiled from (NESRecomp embeds its PRG hash). */
+    const ShVersion *version = sh_version_of_patched(image + 16);
+    if (!version) { snprintf(error, error_len, "This is not a supported patched PRG."); return 0; }
+    if (!cyc_load_ines(image, len)) { snprintf(error, error_len, "The machine refused the cartridge."); return 0; }
+    if (cyc_prg_hash() != cyc_native_prg_hash) {
+        snprintf(error, error_len, "This build was compiled from a different version of the game (yours is %s). Rebuild.", version->name);
+        return 0;
     }
+    booted = version;
     if (cyc_nvram_size(0) != 8192) { snprintf(error, error_len, "Expected 8 KiB battery RAM."); return 0; }
     if (battery_len && !cyc_nvram_import(0, battery, battery_len)) {
         snprintf(error, error_len, "The battery save does not match this cartridge."); return 0;
@@ -95,6 +99,26 @@ const uint8_t *sh_machine_ram(void) { return cyc_cpu_ram(); }
 void sh_machine_poke(unsigned address, uint8_t value) {
     if (address < 0x800) hw.ram[address] = value;
     else if (address >= 0x6000 && address < 0x8000) hw_cart.wram[address - 0x6000] = value;
+}
+
+/* Tests only: the ROM instructions the interpreter ran, written as generator
+ * seeds (`4k:BB:AAAA count`, game.toml cycle_seed_file; docs/versions.md). */
+void sh_machine_miss_start(void) {
+    if (!cyc_run_miss) cyc_run_miss = calloc(cyc_run_miss_slots(), sizeof(uint32_t));
+}
+int sh_machine_miss_write(const char *path) {
+    FILE *f = cyc_run_miss ? fopen(path, "w") : NULL;
+    if (!f) return -1;
+    int n = 0;
+    for (size_t i = 0; i < cyc_run_miss_slots(); i++) {
+        if (!cyc_run_miss[i]) continue;
+        unsigned bank;
+        uint16_t addr;
+        cyc_run_miss_decode((unsigned)i, &bank, &addr);
+        fprintf(f, "4k:%02X:%04X %u\n", bank, addr, cyc_run_miss[i]);
+        n++;
+    }
+    return fclose(f) ? -1 : n;
 }
 
 int sh_machine_save(uint8_t **out, size_t *len, char *error, size_t error_len) {

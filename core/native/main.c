@@ -1,7 +1,7 @@
 /* Native host for Sweet Home. The launcher starts it; frontend/ owns input,
  * the in-game menu, settings, saves and prompts.
  *
- *   sweet-home.exe --rom <file.nes> --ips <SH100.IPS> [--data-dir <folder>] [--launcher <exe>]
+ *   sweet-home.exe --rom <file.nes> [--ips <SH100.IPS>] [--data-dir <folder>] [--launcher <exe>]
  *       Opens the game window. Controls are in docs/frontend.md and in the
  *       game's menu (Esc, or View/Share/Minus on a gamepad). The battery
  *       save loads at boot and is written whenever the game changes it.
@@ -48,7 +48,7 @@ static uint8_t *read_file(const char *path, size_t *len) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: sweet-home --rom <file.nes> --ips <SH100.IPS> [--data-dir <folder>]\n"
+    fprintf(stderr, "usage: sweet-home --rom <file.nes> [--ips <SH100.IPS>] [--data-dir <folder>]\n"
                     "       sweet-home --rom ... --ips ... --headless --input <file> --hash-out <file> [--events] [--raw-state <file>]\n");
     return 2;
 }
@@ -363,10 +363,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--headless")) is_headless = 1;
         else return usage();
     }
-    if (!rom_path || !ips_path || (is_headless && (!input || !hash_out))) return usage();
-    size_t rom_len, ips_len;
-    uint8_t *rom = read_file(rom_path, &rom_len), *ips = read_file(ips_path, &ips_len);
-    if (!rom || !ips) { fprintf(stderr, "Cannot read the ROM or IPS.\n"); return 1; }
+    /* --ips is not needed for a ROM that is already translated. */
+    if (!rom_path || (is_headless && (!input || !hash_out))) return usage();
+    size_t rom_len, ips_len = 0;
+    uint8_t *rom = read_file(rom_path, &rom_len), *ips = ips_path ? read_file(ips_path, &ips_len) : NULL;
+    if (!rom || (ips_path && !ips)) { fprintf(stderr, "Cannot read the ROM or IPS.\n"); return 1; }
     static ShCartridge cart;
     if (!sh_prepare(rom, rom_len, ips, ips_len, &cart)) {
         if (cart.log[0]) fprintf(stderr, "%s\n", cart.log);
