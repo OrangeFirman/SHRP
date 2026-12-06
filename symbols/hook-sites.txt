@@ -1,0 +1,39 @@
+# Hook sites for core/hooks/party.inc, sprites.inc and cheats.inc: BANK ADDR [internal] (hex). Addresses only;
+# tools/hook_sites.py writes them, with their content keys, into core/game.toml.
+0F DB9D internal   # Team: the group limit
+0F DC7A            # x leads lone y (rescue)
+0F DCEC            # one group into the draw order
+00 BCAD            # step directions along the line
+0E 8A35            # the line follows its leader
+0D A96D internal   # a door: the group onto the leader
+02 BA27 internal   # game mode 14: the group onto the leader
+0E 8565            # scripted walk: wait for the group
+0E 85A8 internal   # scripted walk: everyone there
+0E 8628 internal   # scripted walk: end
+0E 86E9 internal   # floor weight
+0E A1E3 internal   # battle fighter list
+0E B233 internal   # battle start cooldown
+0F FC07            # take X out of its group
+0F D9B9            # X leads its group (Party, a battle's end)
+0F DC92            # Team facing nobody: the leader leaves
+00 BC58            # Call: does the callee's group already fight
+0F D5FE            # Item: the windows are open (places 3-4 first)
+0F F4C1 internal   # window call: the template header is read
+0A BA72 internal   # cursor: window 8's list was set
+0F D634            # Item: row to owner and slot
+0F FE8E            # does the active group carry an item
+0F DD2B            # each group's light (the lit candle)
+01 9F88            # item prompt: places 3-4's windows
+01 9F90 internal   # item prompt: row to owner and slot
+05 AAA1 internal   # full restore: places 3-4 too
+05 A72F internal   # cure: the list is made
+05 A763 internal   # cure: the list is done
+0F C7DC internal   # sprite pass starts (steady sprites)
+0F C8FF internal   # a character's sprite is written
+0F C915 internal   # a character's sprite is written (blinking)
+0F C98D internal   # an object's sprite is written ($0436 bit 6)
+0F CA2A internal   # an object's sprite is written ($C99E)
+0F CAA6 internal   # an object's sprite is written ($CA68)
+0E 9F7D internal   # an effect's sprite is written
+0B B845 internal   # No random battles: a place's one-time ambush
+0E 9543 internal   # No random battles: an object's one-time ambush (mirrors)

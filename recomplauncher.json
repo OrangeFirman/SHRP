@@ -51,12 +51,6 @@
       "defaults": { "integer_scale": "1" }
     },
     {
-      "id": "side_fill", "label": "Side fill", "group": "Display", "help": "Wide: black sides, or a dithered fade.",
-      "choices": [{ "label": "Black", "set": { "side_fill": "0" } }, { "label": "Dither", "set": { "side_fill": "1" } }],
-      "defaults": { "side_fill": "0" },
-      "when": { "display_mode": "1" }
-    },
-    {
       "id": "volume", "label": "Volume", "group": "Audio", "help": "Game volume.",
       "slider": { "key": "volume", "min": 0, "max": 10, "step": 1, "format": "%.0f" },
       "defaults": { "volume": "7" }

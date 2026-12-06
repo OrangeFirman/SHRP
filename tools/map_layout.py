@@ -1,224 +1,418 @@
 """Build the explored-rooms map layout (frontend/map/rooms.inc). Developer tool.
 
-The game has no global floor plan (symbols/rooms.md), so room positions and
-outlines are taken from StarFighters76's area maps on GameFAQs, saved by hand
-in build/maps as sweet-home-map-<id>.gif/png (never committed). The door
-lists come from the player's PRG (tools/rooms.py). The maps are drawn at
-14/16 of the game's scale, so the game's door tiles land on the maps' door
-squares. That places every room's own coordinates on its page.
+The game has no floor plan: its doors are portals (symbols/rooms.md). This
+tool lays each area out as a connected map, the way a survival-horror pause
+map draws a house: rooms placed so that linked doors face each other, with a
+drawn corridor between them that the game does not have.
 
-Output, per room: its page, the page position of its local (0,0) in game
-pixels, and its outline as 16-pixel tiles. No map image or ROM byte is written.
-The file is text, one C string literal per line, so frontend/map.c compiles
-it in and parses it at startup.
+Room shapes are read from the player's PRG, not stored: the walkable floor
+(every 16-pixel tile whose type is not wall) reached from the room's doors,
+with enclosed holes filled. frontend/map.c computes the same shapes at
+startup with the same rules, so the file holds only our own data:
 
-    pip install numpy scipy pillow
+    page <n> <name>
+    room <hex> <page> <x> <y>        tile position of the room's (0,0) on the page
+    door <hex> <k> <N|S|W|E> <l> [stairs]
+                                     the door's outward side, and the tiles from
+                                     the door to its exit (the first tile off the
+                                     floor); stairs: a staircase in the open floor
+    link <hex> <k> <hex> <k> <x> <y> ...
+                                     a corridor's corner tiles on the page, from
+                                     the first door's exit to the second's
+
+No ROM byte, room shape or image is written. Placement is deterministic.
+
     python tools/map_layout.py            write frontend/map/rooms.inc
-    python tools/map_layout.py preview    also write build/maps/preview.png
+    python tools/map_layout.py preview    also write build/maps/preview-<n>.png (needs Pillow)
 """
+from collections import deque
 from pathlib import Path
+import heapq
+import random
 import sys
-
-import numpy as np
-from PIL import Image, ImageDraw
-from scipy import ndimage
 
 from cartridge import patched_prg
 import rooms
 
 ROOT = Path(__file__).resolve().parents[1]
-MAPS = ROOT / "build/maps"
 OUT = ROOT / "frontend/map/rooms.inc"
-SC = 14 / 16      # fan-map pixels per game pixel
-TILE = 14         # fan-map pixels per 16-pixel tile
 
-# Pages in menu order, with each fan map's room pieces (found by pieces(),
-# numbered top to bottom) matched to game rooms. Matching notes: symbols/rooms.md.
+# Areas, in the map screen's order, and the rooms on each. Rooms move only
+# within their own area; links between areas are drawn as stairs or exits.
 PAGES = [
-    ("1st Floor", 18726, {0: 0x3A, 1: 0x1B, 2: 0x31, 3: 0x22, 4: 0x00, 5: 0x03, 6: 0x20, 7: 0x0E, 8: 0x1F, 9: 0x55}),
-    ("2nd Floor", 18725, {0: 0x43, 1: 0x3D, 2: 0x09, 3: 0x2C, 4: 0x4B, 5: 0x34, 6: 0x49, 7: 0x4E, 8: 0x2E, 9: 0x47,
-                          10: 0x35, 11: 0x04, 12: 0x2F, 13: 0x4C, 14: 0x32, 15: 0x4D, 16: 0x3B, 17: 0x3E, 18: 0x2B,
-                          19: 0x2D, 20: 0x0A, 21: 0x0B, 22: 0x2A, 23: 0x29}),
-    ("Courtyard", 18723, {0: 0x08, 1: 0x3C, 2: 0x07, 3: 0x06, 4: 0x3F, 5: 0x41, 6: 0x23, 7: 0x02, 8: 0x37, 9: 0x38,
-                          10: 0x27, 11: 0x05, 12: 0x1A, 13: 0x25, 14: 0x24}),
-    ("East Wing", 18724, {0: 0x01, 1: 0x42, 2: 0x44, 3: 0x45, 4: 0x1E, 5: 0x0D, 6: 0x0F, 7: 0x13, 8: 0x21, 9: 0x46,
-                          10: 0x30}),
-    ("Basement", 18722, {0: 0x14, 1: 0x11, 2: 0x48, 3: 0x39, 4: 0x1C, 5: 0x28, 6: 0x33, 7: 0x40, 8: 0x1D, 9: 0x12}),
-    ("Dungeon", 18729, {0: 0x17, 1: 0x16, 2: 0x0C, 3: 0x15, 4: 0x18}),
-    ("Lake", 18727, {0: 0x10}),
-    ("Mamiya's Domain", 18728, {0: 0x19}),
+    ("1st Floor", [0x00, 0x03, 0x0E, 0x1B, 0x1F, 0x20, 0x22, 0x31, 0x3A, 0x55]),
+    ("2nd Floor", [0x04, 0x09, 0x0A, 0x0B, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x32, 0x34, 0x35, 0x3B, 0x3D,
+                   0x3E, 0x43, 0x47, 0x49, 0x4B, 0x4C, 0x4D, 0x4E]),
+    ("Courtyard", [0x02, 0x05, 0x06, 0x07, 0x08, 0x1A, 0x23, 0x24, 0x25, 0x27, 0x37, 0x38, 0x3C, 0x3F, 0x41]),
+    ("East Wing", [0x01, 0x0D, 0x0F, 0x13, 0x1E, 0x21, 0x30, 0x42, 0x44, 0x45, 0x46]),
+    ("Basement", [0x11, 0x12, 0x14, 0x1C, 0x1D, 0x28, 0x33, 0x39, 0x40, 0x48]),
+    ("Dungeon", [0x0C, 0x15, 0x16, 0x17, 0x18]),
+    ("Lake", [0x10]),
+    ("Mamiya's Domain", [0x19]),
 ]
 
+DIRS = [(0, -1), (0, 1), (-1, 0), (1, 0)]
+NAME = {(0, -1): "N", (0, 1): "S", (-1, 0): "W", (1, 0): "E"}
+WALL = 1
+MARGIN = 2      # empty tiles kept around every room
+BEND = 3        # a corridor's turn costs as much as three tiles
+NEAR = 1        # and a tile beside a room or another corridor one more
+TRIES = 24      # placements tried per area; the best is kept
 
-def load(map_id):
-    found = sorted(MAPS.glob(f"sweet-home-map-{map_id}.*"))
-    if not found:
-        sys.exit(f"Missing {MAPS}/sweet-home-map-{map_id}.gif (see docs/map.md).")
-    return np.asarray(Image.open(found[0]).convert("RGB")).astype(int)
+
+# ---- Rooms from the PRG ----
+
+def room_size(prg, room):
+    """Tiles across and down: $8002 in bank 2 holds (screens across - 1, screens down - 1)."""
+    s = rooms._byte(prg, 2, rooms._word(prg, 2, 0x8002) + room)
+    return 16 * ((s >> 4) + 1), 16 * ((s & 15) + 1)
 
 
-def door_squares(a):
-    """Centres of the black 15-pixel door squares."""
-    solid = ndimage.binary_erosion((a < 60).all(axis=2), structure=np.ones((5, 5)))
-    lab, _ = ndimage.label(solid)
-    out = []
-    for sl in ndimage.find_objects(lab):
-        h, w = sl[0].stop - sl[0].start + 4, sl[1].stop - sl[1].start + 4
-        if 12 <= w <= 20 and 12 <= h <= 20:
-            out.append(((sl[1].start + sl[1].stop) / 2, (sl[0].start + sl[0].stop) / 2))
+def floor(prg, room, doors):
+    """The room's shape: non-wall tiles 4-connected to a door, holes filled.
+    frontend/map.c (room_floor) follows the same rules."""
+    w, h = room_size(prg, room)
+    walk = [[rooms.tile_type(prg, rooms.metatile(prg, room, 16 * i, 16 * j)) != WALL for i in range(w)] for j in range(h)]
+    keep = [[False] * w for _ in range(h)]
+    todo = deque()
+    for x, y, _, _ in doors:
+        i, j = x >> 4, y >> 4
+        if i < w and j < h and walk[j][i] and not keep[j][i]:
+            keep[j][i] = True
+            todo.append((i, j))
+    while todo:
+        i, j = todo.popleft()
+        for dx, dy in DIRS:
+            a, b = i + dx, j + dy
+            if 0 <= a < w and 0 <= b < h and walk[b][a] and not keep[b][a]:
+                keep[b][a] = True
+                todo.append((a, b))
+    # Holes: tiles off the floor that the outside cannot reach.
+    out = [[False] * w for _ in range(h)]
+    for j in range(h):
+        for i in range(w):
+            if (i in (0, w - 1) or j in (0, h - 1)) and not keep[j][i] and not out[j][i]:
+                out[j][i] = True
+                todo.append((i, j))
+    while todo:
+        i, j = todo.popleft()
+        for dx, dy in DIRS:
+            a, b = i + dx, j + dy
+            if 0 <= a < w and 0 <= b < h and not keep[b][a] and not out[b][a]:
+                out[b][a] = True
+                todo.append((a, b))
+    return {(i, j) for j in range(h) for i in range(w) if not out[j][i]}
+
+
+def door_side(prg, room, cells, x, y):
+    """(normal, tiles to the exit, stairs). The outward side is away from the one
+    walkable tile beside the door; a staircase in the open takes the nearest edge."""
+    c = (x >> 4, y >> 4)
+    w, h = room_size(prg, room)
+    inward = [d for d in DIRS if 0 <= c[0] + d[0] < w and 0 <= c[1] + d[1] < h
+              and rooms.tile_type(prg, rooms.metatile(prg, room, x + 16 * d[0], y + 16 * d[1])) != WALL]
+    stairs = len(inward) != 1
+    if not stairs:
+        n = (-inward[0][0], -inward[0][1])
+    else:
+        best = None
+        for d in DIRS:
+            k = 1
+            while (c[0] + d[0] * k, c[1] + d[1] * k) in cells:
+                k += 1
+            if best is None or k < best[0]:
+                best = (k, d)
+        n = best[1]
+    k = 0
+    while (c[0] + n[0] * k, c[1] + n[1] * k) in cells:
+        k += 1
+    return n, k, stairs
+
+
+# ---- Placement ----
+
+def astar(s, ns, t, nt, blocked, used, limit=6000, near=frozenset()):
+    """A corridor from exit s (leaving along ns) to exit t (arriving against nt).
+    Tiles in near (beside a room or another corridor) cost a little more, so
+    corridors keep clear of walls and of each other where they can."""
+    if s == t:
+        return [s], 0
+    pq = [(abs(s[0] - t[0]) + abs(s[1] - t[1]), 0, s, ns)]
+    best = {(s, ns): 0}
+    prev = {}
+    while pq and limit:
+        limit -= 1
+        _, g, c, d = heapq.heappop(pq)
+        if c == t:
+            path, k = [c], (c, d)
+            while k in prev:
+                k = prev[k]
+                path.append(k[0])
+            return path[::-1], g
+        for nd in DIRS:
+            if nd == (-d[0], -d[1]):
+                continue
+            n = (c[0] + nd[0], c[1] + nd[1])
+            if n in blocked and n != t:
+                continue
+            cost = g + 1 + (BEND if nd != d else 0) + (4 if n in used else 0) + (NEAR if n in near else 0)
+            if n == t and nd != (-nt[0], -nt[1]):
+                cost += BEND
+            if best.get((n, nd), 1e9) <= cost:
+                continue
+            best[(n, nd)] = cost
+            prev[(n, nd)] = (c, d)
+            heapq.heappush(pq, (cost + abs(n[0] - t[0]) + abs(n[1] - t[1]), cost, n, nd))
+    return None
+
+
+class Area:
+    def __init__(self, rs, doors, cells, side):
+        self.rs = rs
+        self.cells = {r: cells[r] for r in rs}
+        self.side = side
+        # Links both ways within the area; one-way doors (falls, traps) are not corridors.
+        self.links = []
+        for a in rs:
+            for ka, (_, _, b, kb) in enumerate(doors[a]):
+                if b in self.cells and (a, ka) < (b, kb) and kb < len(doors[b]) and doors[b][kb][2:] == (a, ka):
+                    self.links.append((a, ka, b, kb))
+        self.adj = {r: [] for r in rs}
+        for a, ka, b, kb in self.links:
+            self.adj[a].append((ka, b, kb))
+            self.adj[b].append((kb, a, ka))
+        self.door = {}
+        for r in rs:
+            for k, (x, y, _, _) in enumerate(doors[r]):
+                self.door[(r, k)] = (x >> 4, y >> 4)
+
+    def exit(self, r, k, o):
+        c = self.door[(r, k)]
+        n, l, _ = self.side[(r, k)]
+        return (c[0] + o[0] + n[0] * l, c[1] + o[1] + n[1] * l), n
+
+    def place(self, rng, gap, topn=8, win=36):
+        pos, occ, flo = {}, set(), set()
+
+        def add(r, o):
+            pos[r] = o
+            for c in self.cells[r]:
+                flo.add((c[0] + o[0], c[1] + o[1]))
+                for dx in range(-MARGIN, MARGIN + 1):
+                    for dy in range(-MARGIN, MARGIN + 1):
+                        occ.add((c[0] + o[0] + dx, c[1] + o[1] + dy))
+
+        def free(r, o):
+            return all((c[0] + o[0], c[1] + o[1]) not in occ for c in self.cells[r])
+
+        def estimate(r, o):
+            total = 0
+            for k, b, kb in self.adj[r]:
+                if b in pos:
+                    (ea, na), (eb, nb) = self.exit(r, k, o), self.exit(b, kb, pos[b])
+                    ia = (ea[0] + na[0] * gap, ea[1] + na[1] * gap)
+                    ib = (eb[0] + nb[0] * gap, eb[1] + nb[1] * gap)
+                    vx, vy = eb[0] - ea[0], eb[1] - ea[1]
+                    away = (na[0] * vx + na[1] * vy < 0) + (nb[0] * -vx + nb[1] * -vy < 0)
+                    total += abs(ia[0] - ib[0]) + abs(ia[1] - ib[1]) + 6 * away
+            return total
+
+        def routed(r, o):
+            mine = {(c[0] + o[0], c[1] + o[1]) for c in self.cells[r]}
+            total = 0
+            for k, b, kb in self.adj[r]:
+                if b in pos:
+                    (ea, na), (eb, nb) = self.exit(r, k, o), self.exit(b, kb, pos[b])
+                    if ea in flo or ea in mine or eb in flo or eb in mine:
+                        return 1e9
+                    res = astar(ea, na, eb, nb, flo | mine, set(), limit=3000)
+                    if not res:
+                        return 1e9
+                    total += res[1]
+            return total
+
+        remaining, parts = set(self.rs), []
+        while remaining:
+            seed = max(remaining, key=lambda r: (len(self.adj[r]), len(self.cells[r]), r))
+            add(seed, (0, 0))
+            remaining.discard(seed)
+            part = [seed]
+            while True:
+                cand = [r for r in remaining if any(b in pos for _, b, _ in self.adj[r])]
+                if not cand:
+                    break
+                cand.sort(key=lambda r: (-sum(1 for _, b, _ in self.adj[r] if b in pos), -len(self.cells[r]), r))
+                r = cand[0] if rng.random() < 0.6 or len(cand) == 1 else cand[rng.randrange(min(3, len(cand)))]
+                want = []
+                for k, b, kb in self.adj[r]:
+                    if b in pos:
+                        eb, nb = self.exit(b, kb, pos[b])
+                        c = self.door[(r, k)]
+                        n, l, _ = self.side[(r, k)]
+                        meet = (eb[0] + nb[0] * (2 * gap + 1), eb[1] + nb[1] * (2 * gap + 1))
+                        want.append((meet[0] - c[0] - n[0] * l, meet[1] - c[1] - n[1] * l))
+                cx = round(sum(t[0] for t in want) / len(want))
+                cy = round(sum(t[1] for t in want) / len(want))
+                spots = sorted((estimate(r, (cx + dx, cy + dy)) + 0.01 * (abs(dx) + abs(dy)), dx, dy)
+                               for dx in range(-win, win + 1) for dy in range(-win, win + 1))
+                frees = []
+                for _, dx, dy in spots:
+                    if free(r, (cx + dx, cy + dy)):
+                        frees.append((cx + dx, cy + dy))
+                        if len(frees) >= topn:
+                            break
+                if not frees:
+                    sys.exit(f"Room {r:02X}: no free spot within {win} tiles.")
+                add(r, min(frees, key=lambda o: routed(r, o)))
+                remaining.discard(r)
+                part.append(r)
+            parts.append(part)
+        # Areas in several pieces (joined through other areas): side by side.
+        if len(parts) > 1:
+            def box(part):
+                xs = [c[0] + pos[r][0] for r in part for c in self.cells[r]]
+                ys = [c[1] + pos[r][1] for r in part for c in self.cells[r]]
+                return min(xs), min(ys), max(xs), max(ys)
+            _, top, right, _ = box(parts[0])
+            x = right + 6
+            for part in parts[1:]:
+                a0, b0, a1, _ = box(part)
+                for r in part:
+                    pos[r] = (pos[r][0] - a0 + x, pos[r][1] - b0 + top)
+                x += a1 - a0 + 6
+        return pos
+
+    def route(self, pos):
+        flo = {(c[0] + o[0], c[1] + o[1]) for r, o in pos.items() for c in self.cells[r]}
+        used, routes, score = set(), [], 0
+        near = set()
+        for c in flo:
+            for dx, dy in DIRS:
+                near.add((c[0] + dx, c[1] + dy))
+        order = sorted(self.links, key=lambda e: (sum(abs(u - v) for u, v in zip(self.exit(e[0], e[1], pos[e[0]])[0],
+                                                                                 self.exit(e[2], e[3], pos[e[2]])[0])), e))
+        for a, ka, b, kb in order:
+            (ea, na), (eb, nb) = self.exit(a, ka, pos[a]), self.exit(b, kb, pos[b])
+            res = astar(ea, na, eb, nb, flo, used, limit=60000, near=near)
+            if not res:
+                routes.append((a, ka, b, kb, None))
+                score += 200
+                continue
+            used.update(res[0])
+            for c in res[0]:
+                for dx, dy in DIRS:
+                    near.add((c[0] + dx, c[1] + dy))
+            routes.append((a, ka, b, kb, res[0]))
+            score += res[1]
+        xs = [c[0] for c in flo]
+        ys = [c[1] for c in flo]
+        return routes, score + 0.03 * (max(xs) - min(xs)) * (max(ys) - min(ys))
+
+
+def corners(path):
+    """The path's first and last tiles and every turn."""
+    out = [path[0]]
+    for a, b, c in zip(path, path[1:], path[2:]):
+        if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1]):
+            out.append(b)
+    if len(path) > 1:
+        out.append(path[-1])
     return out
 
 
-def pieces(a, min_area=2000):
-    """Room drawings: solid non-white regions (thin arrow lines removed)."""
-    solid = ndimage.binary_erosion(~(a > 235).all(axis=2), structure=np.ones((5, 5)))
-    lab, _ = ndimage.label(solid)
-    out = []
-    for i, sl in enumerate(ndimage.find_objects(lab)):
-        if (lab[sl] == i + 1).sum() >= min_area:
-            out.append(([sl[1].start - 2, sl[0].start - 2, sl[1].stop + 2, sl[0].stop + 2], i + 1))
-    return out, lab
-
-
-def place(box, doors, squares, crop, tol=4):
-    """Offset of the room's (0,0) on the map: the alignment of its doors with
-    the squares that keeps every door inside the drawing and matches most."""
-    inside = [s for s in squares if box[0] - 4 <= s[0] <= box[2] + 4 and box[1] - 4 <= s[1] <= box[3] + 4]
-
-    def door_at(o, d):
-        return o[0] + SC * (d[0] + 8), o[1] + SC * (d[1] + 8)
-
-    def within(o):
-        return sum(box[0] - 8 <= x <= box[2] + 8 and box[1] - 8 <= y <= box[3] + 8 for x, y in (door_at(o, d) for d in doors))
-
-    best = None
-    for a in doors:
-        for q in inside:
-            o = (q[0] - SC * (a[0] + 8), q[1] - SC * (a[1] + 8))
-            hits = sum(any(abs(s[0] - x) <= tol and abs(s[1] - y) <= tol for s in inside) for x, y in (door_at(o, d) for d in doors))
-            key = (within(o), hits)
-            if best is None or key > best[0]:
-                best = (key, o)
-    if best and best[0][1]:
-        return best[1], best[0][1]
-    # No door square drawn: start from the usual crop and pull doors inside.
-    o = [box[0] - crop[0], box[1] - crop[1]]
-    for d in doors:
-        x, y = door_at(o, d)
-        o[0] -= max(0, x - (box[2] - 8))
-        o[1] -= max(0, y - (box[3] - 8))
-    return tuple(o), 0
-
-
-def outline(mask, box, o):
-    cells = []
-    i0, i1 = int(np.floor((box[0] - o[0]) / TILE)) - 1, int(np.ceil((box[2] - o[0]) / TILE)) + 1
-    j0, j1 = int(np.floor((box[1] - o[1]) / TILE)) - 1, int(np.ceil((box[3] - o[1]) / TILE)) + 1
-    for j in range(j0, j1):
-        for i in range(i0, i1):
-            x, y = int(o[0] + TILE * i), int(o[1] + TILE * j)
-            if 0 <= x and 0 <= y and x + TILE <= mask.shape[1] and y + TILE <= mask.shape[0] and mask[y:y + TILE, x:x + TILE].mean() > 0.5:
-                cells.append((i, j))
-    return cells
-
-
-def fill_holes(cells):
-    """Tiles enclosed by the room (furniture drawn dark on the fan maps) are floor."""
-    i0, j0 = min(i for i, _ in cells), min(j for _, j in cells)
-    grid = np.zeros((max(j for _, j in cells) - j0 + 1, max(i for i, _ in cells) - i0 + 1), bool)
-    for i, j in cells:
-        grid[j - j0, i - i0] = True
-    filled = ndimage.binary_fill_holes(grid)
-    return cells + [(i + i0, j + j0) for j, i in zip(*np.nonzero(filled & ~grid))]
-
-
 def main():
-    doors = rooms.door_lists(patched_prg())
+    prg = patched_prg()
+    doors = rooms.door_lists(prg)
+    cells, side = {}, {}
+    for _, rs in PAGES:
+        for r in rs:
+            cells[r] = floor(prg, r, doors[r])
+            for k, (x, y, _, _) in enumerate(doors[r]):
+                side[(r, k)] = door_side(prg, r, cells[r], x, y)
     lines = ["# Explored-rooms map layout (docs/map.md), written by tools/map_layout.py.",
-             "# Room positions and outlines after StarFighters76's Sweet Home area maps (GameFAQs).",
+             "# Room shapes come from the player's ROM at startup; this file holds positions and corridors.",
              "# page <n> <name>",
-             "# room <hex> <page> <x> <y>: page position of the room's (0,0) in game pixels",
-             "# then <tile x> <tile y> <cells>: one outline row, '#' inside, '.' outside", ""]
-    preview = []
-    placed = set()
-    for n, (name, map_id, match) in enumerate(PAGES):
-        a = load(map_id)
-        squares = door_squares(a)
-        found, lab = pieces(a)
-        if len(found) != len(match):
-            sys.exit(f"{name}: found {len(found)} room drawings, expected {len(match)}.")
+             "# room <hex> <page> <x> <y>: tile position of the room's (0,0) on the page",
+             "# door <hex> <k> <N|S|W|E> <tiles to the exit> [stairs]",
+             "# link <hex> <k> <hex> <k> <x> <y> ...: a corridor's corner tiles, exit to exit", ""]
+    previews, unrouted = [], 0
+    for n, (name, rs) in enumerate(PAGES):
+        area = Area(rs, doors, cells, side)
+        best = None
+        for t in range(TRIES if len(rs) > 1 else 1):
+            pos = area.place(random.Random(1000 * n + t), 1 if t % 3 else 2)
+            routes, score = area.route(pos)
+            if best is None or score < best[0]:
+                best = (score, pos, routes)
+        _, pos, routes = best
+        # The page starts at its top-left floor tile.
+        x0 = min(c[0] + o[0] for r, o in pos.items() for c in cells[r])
+        y0 = min(c[1] + o[1] for r, o in pos.items() for c in cells[r])
+        pos = {r: (o[0] - x0, o[1] - y0) for r, o in pos.items()}
         lines.append(f"page {n} {name}")
-        placements = []
-        for k, room in match.items():
-            box, label = found[k]
-            o, hits = place(box, doors[room], squares, (27.5, 13.5))
-            mask = ndimage.binary_dilation(lab == label, structure=np.ones((5, 5)))
-            cells = outline(mask, box, o)
-            # A door tile belongs to its room even where the drawing's edge
-            # falls just short of it (stairs, fireplaces, thin walls).
-            cells += [(x // 16, y // 16) for x, y, _, _ in doors[room] if (x // 16, y // 16) not in cells]
-            cells = fill_holes(cells)
-            placements.append((room, o, cells, hits))
-        # Page coordinates start at the top-left room tile.
-        left = min(o[0] / SC + 16 * i for _, o, cells, _ in placements for i, _ in cells)
-        top = min(o[1] / SC + 16 * j for _, o, cells, _ in placements for _, j in cells)
-        for room, o, cells, hits in sorted(placements):
-            if room in placed:
-                sys.exit(f"Room {room:02X} placed twice.")
-            placed.add(room)
-            x, y = round(o[0] / SC - left), round(o[1] / SC - top)
-            lines.append(f"room {room:02X} {n} {x} {y}" + ("" if hits else "  # no door drawn; position estimated"))
-            rows = {}
-            for i, j in cells:
-                rows.setdefault(j, set()).add(i)
-            for j in sorted(rows):
-                i0, i1 = min(rows[j]), max(rows[j])
-                lines.append(f"  {i0} {j} " + "".join("#" if i in rows[j] else "." for i in range(i0, i1 + 1)))
-            preview.append((n, room, x, y, cells))
+        for r in sorted(rs):
+            lines.append(f"room {r:02X} {n} {pos[r][0]} {pos[r][1]}")
+            for k in range(len(doors[r])):
+                d, l, stairs = side[(r, k)]
+                lines.append(f"door {r:02X} {k} {NAME[d]} {l}" + (" stairs" if stairs else ""))
+        for a, ka, b, kb, path in sorted(routes, key=lambda e: e[:4]):
+            if path is None:
+                unrouted += 1
+                continue
+            pts = " ".join(f"{p[0] - x0} {p[1] - y0}" for p in corners(path))
+            lines.append(f"link {a:02X} {ka} {b:02X} {kb} {pts}")
         lines.append("")
+        previews.append((name, pos, routes, x0, y0))
+        print(f"{name}: {len(rs)} rooms, {len(area.links)} corridors, score {best[0]:.0f}")
     OUT.parent.mkdir(parents=True, exist_ok=True)
     body = "".join(f'"{line}\\n"\n' for line in lines)
     OUT.write_text("/* Generated by tools/map_layout.py; parsed by frontend/map.c. */\n" + body,
                    encoding="utf-8", newline="\n")
-    real = {r for r, d in doors.items() if not (len(d) == 1 and d[0][:4] == (80, 400, 0, 0))}
-    print(f"{OUT.relative_to(ROOT)}: {len(placed)} rooms on {len(PAGES)} pages; not placed: "
-          + (" ".join(f"{r:02X}" for r in sorted(real - placed)) or "none"))
+    print(f"{OUT.relative_to(ROOT)}: {sum(len(r) for _, r in PAGES)} rooms, {unrouted} corridors not routed")
     if sys.argv[1:] == ["preview"]:
-        draw_preview(preview, doors)
+        draw_previews(previews, cells, side, doors)
 
 
-def draw_preview(preview, doors):
-    T = 6
-    sheets = []
-    for n, (name, _, _) in enumerate(PAGES):
-        items = [p for p in preview if p[0] == n]
-        w = max(x // 16 + i for _, _, x, _, c in items for i, _ in c) + 2
-        h = max(y // 16 + j for _, _, _, y, c in items for _, j in c) + 2
-        im = Image.new("RGB", (w * T, h * T), (16, 14, 20))
+def draw_previews(previews, cells, side, doors, k=6):
+    from PIL import Image, ImageDraw
+    out = ROOT / "build/maps"
+    out.mkdir(parents=True, exist_ok=True)
+    for n, (name, pos, routes, x0, y0) in enumerate(previews):
+        flo = {(c[0] + o[0] - x0, c[1] + o[1] - y0) for r, o in pos.items() for c in cells[r]}
+        w = max(c[0] for c in flo) + 3
+        h = max(c[1] for c in flo) + 3
+        im = Image.new("RGB", ((w + 2) * k, (h + 2) * k + 14))
         g = ImageDraw.Draw(im)
-        for k, (_, room, x, y, cells) in enumerate(items):
-            for i, j in cells:
-                g.rectangle([(x / 16 + i) * T, (y / 16 + j) * T, (x / 16 + i + 1) * T - 1, (y / 16 + j + 1) * T - 1],
-                            fill=(70 + 25 * (k % 3), 60 + 20 * (k % 2), 90))
-            for d in doors[room]:
-                g.rectangle([(x + d[0]) / 16 * T, (y + d[1]) / 16 * T, (x + d[0]) / 16 * T + T - 1, (y + d[1]) / 16 * T + T - 1], fill=(220, 40, 35))
-            i, j = min(cells, key=lambda c: (c[1], c[0]))
-            g.text(((x / 16 + i) * T + 3, (y / 16 + j) * T + 2), f"{room:02X}", fill=(250, 210, 120))
-        g.text((4, 2), name, fill=(255, 255, 255))
-        sheets.append(im)
-    width = 1600
-    x = y = row = 0
-    spots = []
-    for im in sheets:
-        if x + im.width > width:
-            x, y, row = 0, y + row + 8, 0
-        spots.append((x, y))
-        x, row = x + im.width + 8, max(row, im.height)
-    sheet = Image.new("RGB", (width, y + row))
-    for im, p in zip(sheets, spots):
-        sheet.paste(im, p)
-    sheet.save(MAPS / "preview.png")
-    print(f"{(MAPS / 'preview.png').relative_to(ROOT)}")
+        g.text((4, 2), name, fill=(255, 255, 0))
+
+        def X(c):
+            return (c[0] + 1) * k
+
+        def Y(c):
+            return (c[1] + 1) * k + 14
+        for *_, path in routes:
+            for a, b in zip(path or [], (path or [])[1:]):
+                a, b = (a[0] - x0, a[1] - y0), (b[0] - x0, b[1] - y0)
+                g.line([X(a) + k // 2, Y(a) + k // 2, X(b) + k // 2, Y(b) + k // 2], fill=(84, 84, 84), width=k // 2)
+        for c in flo:
+            g.rectangle([X(c), Y(c), X(c) + k - 1, Y(c) + k - 1], fill=(84, 84, 84))
+        for r, o in pos.items():
+            o = (o[0] - x0, o[1] - y0)
+            i, j = min(cells[r], key=lambda c: (c[1], c[0]))
+            g.text((X((i + o[0], j + o[1])) + 2, Y((i + o[0], j + o[1])) + 2), f"{r:02X}", fill=(255, 255, 255))
+            for kk in range(len(doors[r])):
+                d, l, stairs = side[(r, kk)]
+                c = (doors[r][kk][0] >> 4, doors[r][kk][1] >> 4)
+                b = (c[0] + o[0] + d[0] * (l - 1), c[1] + o[1] + d[1] * (l - 1))
+                col = (0, 200, 255) if stairs else (255, 220, 0)
+                if d[1]:
+                    yy = Y(b) + (k - 1 if d[1] > 0 else 0)
+                    g.line([X(b), yy, X(b) + k - 1, yy], fill=col, width=2)
+                else:
+                    xx = X(b) + (k - 1 if d[0] > 0 else 0)
+                    g.line([xx, Y(b), xx, Y(b) + k - 1], fill=col, width=2)
+        im.save(out / f"preview-{n}.png")
+    print(f"previews in {out.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

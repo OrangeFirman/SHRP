@@ -13,6 +13,11 @@
 *.IPS
 *.sav
 *.state
+# Mockups built on a game frame (its corridor and enemy) stay local.
+/docs/mockups/battle-redesign/src/ds.png
+/docs/mockups/battle-redesign/*.png
+/docs/mockups/inventory-redesign/src/field.png
+/docs/mockups/inventory-redesign/*.png
 
 __pycache__/
 *.pyc

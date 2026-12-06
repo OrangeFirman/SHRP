@@ -15,6 +15,8 @@
 #define EMSCRIPTEN_KEEPALIVE /* The native host calls these directly. */
 #endif
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 #include "hw_internal.h"
 #include "cyc_recomp.h"
 
@@ -30,6 +32,10 @@ static int fast_setting, input_notice;
 #define RAM hw.ram
 #define CART(addr) hw_cart.wram[(addr)-0x6000]
 #define REQUEST_FRAMES 30   /* a request waits this long for the field's next input poll */
+#include "cheats.inc"
+/* party.inc (included after this file): the Item command's five-window cursor list. */
+static uint8_t party_operand(uint16_t pc, uint16_t address, uint8_t value);
+static int party_policy(void);
 
 /* The target's row in the Party list: available characters other than the
  * active one, in ID order ($D978). Without a pick, the next ID after the
@@ -80,8 +86,9 @@ static int team_target(int active, int facing) {
 static int team_accepts(int active, int id) {
     if (CART(0x6180 + id) && CART(0x6296 + id)) return 0;   /* $DB59 */
     if (CART(0x6296 + id)) return 1;                         /* rescue */
-    int group = CART(0x616a + id) >= 128 ? CART(0x616a + (CART(0x616f + id) % 5)) : CART(0x616a + id);
-    return ((group + CART(0x616a + active)) & 0xff) < 2;     /* $DBAC: CLC, ADC, CMP #2 */
+    /* $DBAC refuses groups over three; the party of five (party.inc,
+     * hook_team_join) lets any two groups join, up to all five. */
+    return sh_party_size(active) + sh_party_size(id) <= 5;
 }
 
 /* The direction (0 right, 1 left, 2 down, 3 up) in which Team succeeds,
@@ -134,6 +141,8 @@ static void enter_command(void) {
 }
 
 static uint8_t field_operand(uint16_t pc, uint16_t address, uint8_t value) {
+    value = cheat_operand(pc, address, value);
+    value = party_operand(pc, address, value);
     if ((fast_setting || input.fast_page) && pc == 0xc580 && address == 0x39)
         return value & ~3; /* Bypass the glyph delay, including automatic text. */
     if (pc == 0xc6da) input.fast_page = 0;
@@ -192,7 +201,8 @@ EMSCRIPTEN_KEEPALIVE void sh_fast_text(int enabled) { fast_setting = enabled; }
 static unsigned prepare_input(unsigned buttons) {
     if (!RAM[0xc8] || RAM[0xc9] == 4) input.fast_page = 0;
     if (!(buttons & 128)) input.consume_confirm = 0;
-    cyc_cpu_ram_read_policy = (input.action || fast_setting || input.fast_page) ? field_operand : NULL;
+    cheats_before_frame();
+    cyc_cpu_ram_read_policy = (input.action || fast_setting || input.fast_page || cheat_policy() || party_policy()) ? field_operand : NULL;
     return input.consume_confirm ? buttons & ~128u : buttons;
 }
 static void finish_input(void) {

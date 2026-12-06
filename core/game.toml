@@ -3,3 +3,177 @@ name = "Sweet Home"
 output_prefix = "sweet_home"
 cycle_accurate = true
 cycle_seed_file = "../symbols/opening-seeds.txt"
+
+# ---- hook sites (tools/hook_sites.py) ----
+[[mod_function_hook]]
+addr = 0xDB9D
+length = 16
+crc32 = 0x57C8272D
+include_internal = true
+[[mod_function_hook]]
+addr = 0xDC7A
+length = 16
+crc32 = 0x61535F79
+[[mod_function_hook]]
+addr = 0xDCEC
+length = 16
+crc32 = 0xC945B239
+[[mod_function_hook]]
+addr = 0xBCAD
+length = 16
+crc32 = 0x30222355
+[[mod_function_hook]]
+addr = 0x8A35
+length = 16
+crc32 = 0x582CDA33
+[[mod_function_hook]]
+addr = 0xA96D
+length = 16
+crc32 = 0xA72B5F7F
+include_internal = true
+[[mod_function_hook]]
+addr = 0xBA27
+length = 16
+crc32 = 0x866C3974
+include_internal = true
+[[mod_function_hook]]
+addr = 0x8565
+length = 16
+crc32 = 0xDB48F7A5
+[[mod_function_hook]]
+addr = 0x85A8
+length = 16
+crc32 = 0x3A563FE8
+include_internal = true
+[[mod_function_hook]]
+addr = 0x8628
+length = 16
+crc32 = 0x059F0AED
+include_internal = true
+[[mod_function_hook]]
+addr = 0x86E9
+length = 16
+crc32 = 0xE0C963E0
+include_internal = true
+[[mod_function_hook]]
+addr = 0xA1E3
+length = 16
+crc32 = 0x73F009E5
+include_internal = true
+[[mod_function_hook]]
+addr = 0xB233
+length = 16
+crc32 = 0x9BC3FDA9
+include_internal = true
+[[mod_function_hook]]
+addr = 0xFC07
+length = 16
+crc32 = 0xCD6BA7EF
+[[mod_function_hook]]
+addr = 0xD9B9
+length = 16
+crc32 = 0x3EEEF149
+[[mod_function_hook]]
+addr = 0xDC92
+length = 16
+crc32 = 0xED6F1ECF
+[[mod_function_hook]]
+addr = 0xBC58
+length = 16
+crc32 = 0x6C52C8CD
+[[mod_function_hook]]
+addr = 0xD5FE
+length = 16
+crc32 = 0x692831C7
+[[mod_function_hook]]
+addr = 0xF4C1
+length = 16
+crc32 = 0xA9DCCCFF
+include_internal = true
+[[mod_function_hook]]
+addr = 0xBA72
+length = 16
+crc32 = 0x24DAD08A
+include_internal = true
+[[mod_function_hook]]
+addr = 0xD634
+length = 16
+crc32 = 0x21E2FE6B
+[[mod_function_hook]]
+addr = 0xFE8E
+length = 16
+crc32 = 0xDA06D82D
+[[mod_function_hook]]
+addr = 0xDD2B
+length = 16
+crc32 = 0x44BB98CB
+[[mod_function_hook]]
+addr = 0x9F88
+length = 16
+crc32 = 0x4772C8A4
+[[mod_function_hook]]
+addr = 0x9F90
+length = 16
+crc32 = 0x1A1F6F80
+include_internal = true
+[[mod_function_hook]]
+addr = 0xAAA1
+length = 16
+crc32 = 0x1D173AA1
+include_internal = true
+[[mod_function_hook]]
+addr = 0xA72F
+length = 16
+crc32 = 0x7B28A5C5
+include_internal = true
+[[mod_function_hook]]
+addr = 0xA763
+length = 16
+crc32 = 0x6C791F2F
+include_internal = true
+[[mod_function_hook]]
+addr = 0xC7DC
+length = 16
+crc32 = 0x93FE6148
+include_internal = true
+[[mod_function_hook]]
+addr = 0xC8FF
+length = 16
+crc32 = 0x85CE3F1B
+include_internal = true
+[[mod_function_hook]]
+addr = 0xC915
+length = 16
+crc32 = 0x59C9989B
+include_internal = true
+[[mod_function_hook]]
+addr = 0xC98D
+length = 16
+crc32 = 0x83D6D800
+include_internal = true
+[[mod_function_hook]]
+addr = 0xCA2A
+length = 16
+crc32 = 0xA82BE55B
+include_internal = true
+[[mod_function_hook]]
+addr = 0xCAA6
+length = 16
+crc32 = 0xA20A9298
+include_internal = true
+[[mod_function_hook]]
+addr = 0x9F7D
+length = 16
+crc32 = 0x08A787E2
+include_internal = true
+[[mod_function_hook]]
+addr = 0xB845
+length = 16
+crc32 = 0x25727689
+include_internal = true
+[[mod_function_hook]]
+addr = 0x9543
+length = 16
+crc32 = 0x5C326F71
+include_internal = true
+# ---- end of hook sites ----

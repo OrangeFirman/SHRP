@@ -33,6 +33,43 @@
 #include "recomp_mod/sha256.h"
 #include "utf8_path.h"
 #include "../../frontend/fe.h"
+/* The CRT's rows on up to eight threads, started once and kept waiting
+ * (starting them every frame cost time the frame did not have). */
+typedef struct { int y0, y1; SDL_sem *go, *done; } FilterJob;
+static FilterJob filter_jobs[8];
+static int filter_threads;   /* workers running, besides the main thread */
+static int filter_worker(void *p) {
+    FilterJob *j = p;
+    for (;;) {
+        SDL_SemWait(j->go);
+        fe_filter_rows(j->y0, j->y1);
+        SDL_SemPost(j->done);
+    }
+    return 0;
+}
+static void filter_run(int rows) {
+    static int started;
+    if (!started) {
+        started = 1;
+        int n = SDL_GetCPUCount();
+        if (n > 8) n = 8;
+        for (int i = 1; i < n; i++) {
+            FilterJob *j = &filter_jobs[filter_threads + 1];
+            j->go = SDL_CreateSemaphore(0);
+            j->done = SDL_CreateSemaphore(0);
+            if (!j->go || !j->done) break;
+            SDL_Thread *t = SDL_CreateThread(filter_worker, "crt", j);
+            if (!t) break;
+            SDL_DetachThread(t);
+            filter_threads++;
+        }
+    }
+    int n = filter_threads + 1;
+    for (int i = 0; i < n; i++) { filter_jobs[i].y0 = rows * i / n; filter_jobs[i].y1 = rows * (i + 1) / n; }
+    for (int i = 1; i < n; i++) SDL_SemPost(filter_jobs[i].go);
+    fe_filter_rows(filter_jobs[0].y0, filter_jobs[0].y1);
+    for (int i = 1; i < n; i++) SDL_SemWait(filter_jobs[i].done);
+}
 
 static uint8_t *read_file(const char *path, size_t *len) {
     FILE *f = sh_fopen(path, "rb");
@@ -130,6 +167,19 @@ static int pad_family(SDL_GameController *pad) {
     }
 }
 
+/* The window's display refresh rate in Hz, 0 when unknown. SDL reports whole
+ * numbers, so 59 and 119 stand for the NTSC rates 59.94 and 119.88. */
+static double display_refresh(SDL_Window *window) {
+    /* Developer aid: SH_DEBUG_REFRESH claims a rate, to try the pacing's
+     * checks on another display. */
+    const char *claimed = getenv("SH_DEBUG_SHOT") ? getenv("SH_DEBUG_REFRESH") : NULL;
+    if (claimed) return atof(claimed);
+    SDL_DisplayMode mode;
+    int display = SDL_GetWindowDisplayIndex(window);
+    if (display < 0 || SDL_GetCurrentDisplayMode(display, &mode) || mode.refresh_rate <= 0) return 0;
+    return mode.refresh_rate % 60 == 59 ? (mode.refresh_rate + 1) * 1000.0 / 1001.0 : mode.refresh_rate;
+}
+
 static int window_w = 256 * 3, window_h = 240 * 3;
 
 static int windowed(const FeConfig *config, const char *data_override) {
@@ -148,17 +198,20 @@ static int windowed(const FeConfig *config, const char *data_override) {
         return 1;
     }
     if (!fe_init(config, error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+    fe_first_start_preset();   /* a first start is Modern (owner request, December 6, 2026) */
     SDL_Window *window = SDL_CreateWindow("Sweet Home", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           window_w, window_h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                                           (fe_fullscreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
-    SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED) : NULL;
+    int vsync = fe_setting("vsync") == 1;
+    SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED |
+                                                         (vsync ? SDL_RENDERER_PRESENTVSYNC : 0)) : NULL;
     if (!window || !renderer) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    /* The picture: 256 columns, or in Wide as many as reach the window's edges
+     * (fe_wide_picture); recreated when that changes. */
     SDL_Texture *game = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 256, 240);
+    int game_cols = 256, game_rows = 240, game_k = 1, game_linear = 0;
     SDL_Texture *overlay = NULL, *hud = NULL;
     int overlay_w = 0, overlay_h = 0, hud_w = 0, hud_h = 0;
-    /* The wide dither fill, uploaded when it changes. */
-    SDL_Texture *fill = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FE_FILL_TEX_W, FE_FILL_TEX_H);
-    unsigned fill_uploaded = 0;
     SDL_AudioSpec want = {0}, have;
     want.freq = 48000; want.format = AUDIO_S16SYS; want.channels = 1; want.samples = 1024;
     SDL_AudioDeviceID audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
@@ -169,6 +222,15 @@ static int windowed(const FeConfig *config, const char *data_override) {
     const Uint32 target_queue = 48000 / 60 * 3 * sizeof(int16_t);
     Uint64 freq = SDL_GetPerformanceFrequency(), next = SDL_GetPerformanceCounter(), start = next;
     double last_render = -1000;
+    /* With VSync, one present per display refresh paces the frames
+     * (frontend/pacing.c) and the audio is resampled to keep up. */
+    FePacing pacing;
+    FeResampler resampler = {0};
+    static int16_t stretched[4096];
+    fe_pacing_init(&pacing, display_refresh(window));
+    Uint64 last_pass = next, last_present = next;
+    int stat_frames = 0, stat_loops = 0, stat_presents = 0;
+    double stat_at = 0, stat_low = 1e9, stat_high = 0;
     int running = 1, quit_to_launcher = 0, shot_pending = 0, shots = 0;
     /* Developer aid: with SH_DEBUG_SHOT set to a folder, F12 saves what the
      * renderer drew (BMP) and key presses are logged. Not used by players. */
@@ -212,6 +274,8 @@ static int windowed(const FeConfig *config, const char *data_override) {
             case SDL_WINDOWEVENT:
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) fe_focus(0);
                 if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) fe_focus(1);
+                if (e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED || e.window.event == SDL_WINDOWEVENT_RESTORED)
+                    fe_pacing_init(&pacing, display_refresh(window));
                 break;
             }
         }
@@ -235,11 +299,53 @@ static int windowed(const FeConfig *config, const char *data_override) {
             running = 0;
             quit_to_launcher = (requests & FE_REQ_LAUNCHER) != 0;
         }
+        if (vsync != (fe_setting("vsync") == 1)) {
+            vsync = !vsync;
+            SDL_RenderSetVSync(renderer, vsync);
+            fe_pacing_init(&pacing, display_refresh(window));
+            next = SDL_GetPerformanceCounter();
+        }
         int full = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
         if (full != fe_fullscreen()) SDL_SetWindowFullscreen(window, fe_fullscreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 
         int ran = 0;
-        if (fe_running()) {
+        if (vsync) {
+            /* Frames for this refresh, then their audio stretched to the
+             * display's pace. The queue is topped up with silence when it
+             * runs low (start, a reset, the end of a pause). */
+            Uint64 now = SDL_GetPerformanceCounter();
+            int frames = fe_pacing_frames(&pacing, (double)(now - last_pass) / (double)freq);
+            last_pass = now;
+            const double target = (double)target_queue / sizeof(int16_t) / 48000.0;
+            if (audio && fe_running()) {
+                double queued = (double)SDL_GetQueuedAudioSize(audio) / sizeof(int16_t) / 48000.0;
+                if (queued < target / 4) {
+                    static const int16_t silence[2400];
+                    size_t gap = (size_t)((target - queued) * 48000.0);
+                    if (gap > 2400) gap = 2400;
+                    SDL_QueueAudio(audio, silence, (Uint32)(gap * sizeof(int16_t)));
+                } else if (queued > target * 4) SDL_ClearQueuedAudio(audio);
+            }
+            for (int f = 0; f < frames && fe_running(); f++) {
+                int batch = fe_speed();
+                const int16_t *samples;
+                size_t n = 0;
+                for (int i = 0; i < batch && fe_running(); i++) { fe_frame(); n = fe_audio(&samples); }
+                if (audio && n) {
+                    double queued = (double)SDL_GetQueuedAudioSize(audio) / sizeof(int16_t) / 48000.0;
+                    size_t m = fe_resample(&resampler, samples, n, fe_pacing_audio_ratio(&pacing, queued, target),
+                                           stretched, sizeof(stretched) / sizeof(stretched[0]));
+                    SDL_QueueAudio(audio, stretched, (Uint32)(m * sizeof(int16_t)));
+                }
+                ran = 1;
+                stat_frames++;
+            }
+            if (!fe_running()) {
+                const int16_t *ui;
+                size_t n = fe_ui_audio(&ui);
+                if (audio && n) SDL_QueueAudio(audio, ui, (Uint32)(n * sizeof(int16_t)));
+            }
+        } else if (fe_running()) {
             Uint64 now = SDL_GetPerformanceCounter();
             while (audio ? SDL_GetQueuedAudioSize(audio) < target_queue : now >= next) {
                 /* Fast-forward runs several frames per paced frame. Audio is
@@ -259,29 +365,59 @@ static int windowed(const FeConfig *config, const char *data_override) {
             size_t n = fe_ui_audio(&ui);
             if (audio && n) SDL_QueueAudio(audio, ui, (Uint32)(n * sizeof(int16_t)));
         }
-        if (ran || now_ms - last_render >= 16.0) {
+        /* Lockstep presents every pass. Otherwise a present follows a new
+         * frame, and a timer keeps the menu moving while the game is paused
+         * (with VSync it waits longer while the game runs, so that no
+         * present falls between frames). */
+        double redraw = vsync && fe_running() ? 50.0 : 16.0;
+        int render = ran || now_ms - last_render >= redraw || (vsync && pacing.mode == FE_PACE_LOCKSTEP);
+        if (render) {
             last_render = now_ms;
             int ww, wh;
             SDL_GetRendererOutputSize(renderer, &ww, &wh);
             FeLayout l;
             fe_layout(ww, wh, &l);
-            SDL_UpdateTexture(game, NULL, fe_picture(), 256 * 4);
-            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-            SDL_RenderClear(renderer);
-            const uint32_t *dither = l.wide ? fe_fill_texture() : NULL;
-            if (dither && fill) {
-                if (fill_uploaded != fe_fill_version()) {
-                    SDL_UpdateTexture(fill, NULL, dither, FE_FILL_TEX_W * 4);
-                    fill_uploaded = fe_fill_version();
+            const uint32_t *picture = fe_wide_picture(&l);
+            /* Settings, Display, Filter (frontend/filter.c): the game texture is
+             * k times the picture and is drawn over the same rectangle. */
+            int filter = fe_filter_mode();
+            /* Columns pic_e..pic_e+255 land exactly on the game rectangle. */
+            float sx = (float)l.game_w / 256.0f;
+            const uint32_t *source = picture, *panels = NULL;
+            int src_w = l.pic_w, src_h = 240, crt_hud = 0;
+            SDL_FRect dst = {(float)l.game_x - l.pic_e * sx, (float)l.game_y, l.pic_w * sx, (float)l.game_h};
+            if (filter == FE_FILTER_CRT && l.panels) {
+                /* The panels go through the tube too (fe_crt_source). */
+                panels = fe_hud(&l);
+                FeCrtSource cs;
+                const uint32_t *whole = fe_crt_source(&l, picture, panels, ww, wh, &cs);
+                if (whole) {
+                    source = whole; src_w = cs.w; src_h = cs.h; crt_hud = 1;
+                    dst = (SDL_FRect){cs.x, cs.y, cs.w * cs.cw, cs.h * cs.ch};
                 }
-                SDL_Rect r;
-                fe_fill_rect(&l, &r.x, &r.y, &r.w, &r.h);
-                SDL_RenderCopy(renderer, fill, NULL, &r);
             }
-            SDL_Rect dst = {l.game_x, l.game_y, l.game_w, l.game_h};
-            SDL_RenderCopy(renderer, game, NULL, &dst);
-            const uint32_t *panels = fe_hud(&l);
-            if (panels) {
+            int fk = fe_filter_scale_size(filter, src_w, src_h, l.game_h);
+            const uint32_t *filtered = fe_filter_begin(filter, source, src_w, src_h, fk);
+            if (filtered) {
+                filter_run(src_h * fk);   /* the rows on up to eight threads */
+            } else { filtered = source; fk = 1; }
+            int linear = fe_filter_linear(filter);
+            if (game_cols != src_w || game_rows != src_h || game_k != fk || game_linear != linear) {
+                SDL_Texture *t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, src_w * fk, src_h * fk);
+                if (t) {
+                    SDL_SetTextureScaleMode(t, linear ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+                    SDL_DestroyTexture(game); game = t; game_cols = src_w; game_rows = src_h; game_k = fk; game_linear = linear;
+                }
+            }
+            uint32_t clear = fe_clear_color();
+            SDL_SetRenderDrawColor(renderer, (Uint8)(clear >> 16), (Uint8)(clear >> 8), (Uint8)clear, 255);
+            SDL_RenderClear(renderer);
+            if (game_cols == src_w && game_rows == src_h && game_k == fk) {
+                SDL_UpdateTexture(game, NULL, filtered, src_w * fk * 4);
+                SDL_RenderCopyF(renderer, game, NULL, &dst);
+            }
+            if (!crt_hud) panels = fe_hud(&l);
+            if (panels && !crt_hud) {
                 if (!hud || hud_w != l.hud_w || hud_h != l.hud_h) {
                     if (hud) SDL_DestroyTexture(hud);
                     hud = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, l.hud_w, l.hud_h);
@@ -316,21 +452,41 @@ static int windowed(const FeConfig *config, const char *data_override) {
                     snprintf(path, sizeof(path), "%s/shot-%d.bmp", debug_shot, ++shots);
                     SDL_SaveBMP(s, path);
                     printf("saved %s\n", path);
-                    printf("output %dx%d game %d,%d %dx%d hud %dx%d@%d at %d,%d wide %d panels %d fill %p\n", ww, wh, l.game_x, l.game_y,
-                           l.game_w, l.game_h, l.hud_w, l.hud_h, l.hud_scale, l.hud_x, l.hud_y, l.wide, l.panels, (void *)fill);
+                    printf("output %dx%d game %d,%d %dx%d hud %dx%d@%d at %d,%d wide %d panels %d columns %d\n", ww, wh, l.game_x, l.game_y,
+                           l.game_w, l.game_h, l.hud_w, l.hud_h, l.hud_scale, l.hud_x, l.hud_y, l.wide, l.panels, l.pic_w);
                 }
                 if (s) SDL_FreeSurface(s);
             }
             SDL_RenderPresent(renderer);
+            if (vsync) {
+                Uint64 presented = SDL_GetPerformanceCounter();
+                fe_pacing_presented(&pacing, (double)(presented - last_present) / (double)freq);
+                last_present = presented;
+                stat_presents++;
+            }
         }
-        SDL_Delay(1);
+        /* With VSync the present waits for the display; without it (or when
+         * the driver ignores it) a short sleep keeps the loop from spinning. */
+        if (!vsync || (!render && pacing.mode == FE_PACE_TIMER)) SDL_Delay(1);
+        if (debug_shot) {   /* pacing statistics every two seconds */
+            double q = audio ? SDL_GetQueuedAudioSize(audio) / 96.0 : 0;   /* ms at 48 kHz mono */
+            stat_loops++;
+            if (q < stat_low) stat_low = q;
+            if (q > stat_high) stat_high = q;
+            if (now_ms - stat_at >= 2000) {
+                printf("pacing vsync %d mode %d refresh %.2f every %d: %.2f frames/s, %.1f presents/s, %.1f loops/s, queue %.0f-%.0f ms\n",
+                       vsync, pacing.mode, pacing.refresh, pacing.every, stat_frames * 1000.0 / (now_ms - stat_at), stat_presents * 1000.0 / (now_ms - stat_at),
+                       stat_loops * 1000.0 / (now_ms - stat_at), stat_low, stat_high);
+                fflush(stdout);
+                stat_at = now_ms; stat_frames = stat_loops = stat_presents = 0; stat_low = 1e9; stat_high = 0;
+            }
+        }
     }
     fe_shutdown();
     if (pad) SDL_GameControllerClose(pad);
     if (audio) SDL_CloseAudioDevice(audio);
     if (overlay) SDL_DestroyTexture(overlay);
     if (hud) SDL_DestroyTexture(hud);
-    if (fill) SDL_DestroyTexture(fill);
     SDL_DestroyTexture(game);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
@@ -342,6 +498,7 @@ static int windowed(const FeConfig *config, const char *data_override) {
     }
     return 0;
 }
+
 
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);

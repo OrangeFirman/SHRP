@@ -4,7 +4,8 @@
  * game's own font tiles, read at runtime from the player's patched PRG
  * (symbols/README.md, "Font"). Nothing here contains game bytes. The few
  * shapes the game's font lacks (arrows, a dash, slider segments, PlayStation
- * button symbols) are our own 8x8 drawings below. */
+ * button symbols) are our own 8x8 drawings below. With the Font setting on
+ * Clear or Thin, letters and punctuation come from our fonts instead (font.c). */
 #include <string.h>
 #include "fe_internal.h"
 
@@ -22,6 +23,10 @@ void fe_font_load(const uint8_t *image, size_t len) {
     if (len < 16 + FONT_PRG_OFFSET + sizeof(font)) return;
     memcpy(font, image + 16 + FONT_PRG_OFFSET, sizeof(font));
     font_ready = 1;
+}
+
+const uint8_t *fe_font_original(int tile) {
+    return font_ready && tile >= FONT_FIRST && tile <= 0xff ? font[tile - FONT_FIRST] : NULL;
 }
 
 static const uint8_t own[G_COUNT][8] = {
@@ -80,11 +85,14 @@ void fe_frame_box(FeCanvas *c, int x, int y, int w, int h, uint32_t color) {
 
 void fe_tile(FeCanvas *c, int x, int y, int tile, uint32_t color) {
     if (!font_ready || tile < FONT_FIRST || tile > 0xff) return;
-    bits(c, x, y, font[tile - FONT_FIRST], color);
+    const uint8_t *own_font = fe_font_glyph(fe.s.font, tile);
+    bits(c, x, y, own_font ? own_font : font[tile - FONT_FIRST], color);
 }
 
 void fe_glyph(FeCanvas *c, int x, int y, int glyph, uint32_t color) {
-    if (glyph >= 0 && glyph < G_COUNT) bits(c, x, y, own[glyph], color);
+    if (glyph < 0 || glyph >= G_COUNT) return;
+    const uint8_t *styled = fe_font_ui_glyph(fe.s.font, glyph);
+    bits(c, x, y, styled ? styled : own[glyph], color);
 }
 
 /* ASCII to the patched font's tile numbers. Negative values are our glyphs. */

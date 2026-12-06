@@ -48,7 +48,22 @@ static struct {
     int press_pad, press_code;       /* the input behind the current game_action */
     uint32_t *hud;
     int hud_w, hud_h;
+    uint32_t *crt;
+    size_t crt_len;
     int panel_on[EL_COUNT], panel_rect[EL_COUNT][4];
+    uint32_t *wide;                  /* fe_wide_picture() */
+    int wide_w;
+    uint32_t clear;                  /* fe_clear_color() */
+    int battle_fit;                  /* the last layout has room for the redesigned battle */
+    int inv_fit;                     /* the last layout has room for the inventory panel */
+    int side_fit;                    /* ...for the map and Controls panels beside the playfield, without the party panels */
+    int cheated;                     /* a cheat was used since the game was started or loaded */
+    int bar_open;                    /* the battle's command bar was up last frame */
+    int first_start;   /* no settings file when the game started */
+    int battle_intro, intro_last_mode;   /* the battle's opening, before its first command (fe_battle_intro) */
+    int intro_phase;   /* 0 the field shows, 1 the picture has gone to one colour, 2 the battle's picture is up */
+    int title_done;    /* the title menu was shown for this visit to the title */
+    int start_pulse;   /* the next frame presses the game's Start (the title menu) */
 } st;
 
 static const uint8_t nes_dirs[4] = {8, 4, 2, 1};   /* up, down, left, right */
@@ -73,15 +88,94 @@ void fe_notice(const char *text) {
 const char *fe_last_notice(void) { return st.last_notice; }
 const char *fe_active_notice(void) { return st.notice[0] && st.now < st.notice_until ? st.notice : NULL; }
 
+unsigned fe_cheat_flags(void) {
+    if (!fe.s.cheats_menu) return 0;
+    return (fe.s.cheat_hp ? 1u : 0) | (fe.s.cheat_battles ? 2u : 0) |
+           (fe.s.cheat_onehit ? 8u : 0) | (fe.s.cheat_pray ? 16u : 0);
+}
+
+void fe_cheat_give(void) {
+    char name[24];
+    if (!fe.s.cheats_menu || !sh_cheat_give((unsigned)fe.s.cheat_item)) { fe_notice("No one to give it to."); return; }
+    st.cheated = 1;
+    char text[64];
+    snprintf(text, sizeof(text), "Gave %s.", fe_item_name(fe.s.cheat_item, name, sizeof(name)));
+    fe_notice(text);
+}
+
+void fe_cheat_warp(void) {
+    char text[64];
+    int door = fe_map_room_real(fe.s.cheat_room) ? fe_map_warp_door(fe.s.cheat_room) : -1;
+    if (fe.s.cheats_menu && door < 0) { fe_notice("No open door to land at there."); return; }
+    if (!fe.s.cheats_menu || !sh_cheat_warp_door((unsigned)fe.s.cheat_room, (unsigned)door)) { fe_notice("Teleport works in the field."); return; }
+    st.cheated = 1;
+    snprintf(text, sizeof(text), "Teleporting to room %02X.", fe.s.cheat_room);
+    fe_notice(text);
+}
+
+void fe_cheat_unlock(void) {
+    char text[64];
+    const uint8_t *ram = sh_machine_ram();
+    if (!fe.s.cheats_menu || (ram[0x51] != 2 && ram[0x51] != 4)) { fe_notice("Unlocking works in the field."); return; }
+    int n = fe_map_unlock_all();
+    if (!n) { fe_notice("No locked doors left."); return; }
+    st.cheated = 1;
+    snprintf(text, sizeof(text), "Unlocked %d door%s.", n, n == 1 ? "" : "s");
+    fe_notice(text);
+}
+
 void fe_settings_changed(void) {
     char error[200];
     sh_fast_text(fe.s.fast_text);
+    sh_cheats(fe_cheat_flags());
     if (fe.s.volume != st.last_volume && !fe.s.mute) fe_ui_sound(UI_CHANGE);   /* hear the new level */
     st.last_volume = fe.s.volume;
     if (!fe_settings_save(fe.settings_path, &fe.s, error, sizeof(error))) fe_notice(error);
 }
 
+/* A battle's opening: from the switch to game mode 10 until the battle's own
+ * picture is up. For about a second and a half the game still shows the
+ * field, then fades to black and brings the enemy in, about six seconds in
+ * all (owner report, December 6, 2026: the effects dropped for a moment and
+ * the start felt slow). Until the battle's own picture is up the front end
+ * keeps presenting the field (fe_scene), and Confirm runs the opening fast,
+ * as it does a room change. */
+int fe_battle_intro(void) {
+    const uint8_t *r = sh_machine_ram();
+    if (r[0x51] == 10 && (st.intro_last_mode == 2 || st.intro_last_mode == 4)) st.battle_intro = 1, st.intro_phase = 0;
+    if (r[0x51] != 10 || fe_battle_command_open()) st.battle_intro = 0;
+    st.intro_last_mode = r[0x51];
+    if (st.battle_intro && st.intro_phase < 2) {
+        /* The battle's frame test accepts a dark field and the black between,
+         * so follow the picture: field, then one colour, then the battle. */
+        const uint32_t *p = sh_machine_argb();
+        int flat = 1;
+        for (int i = 1; i < 256 * 240 && flat; i++) flat = p[i] == p[0];
+        if (st.intro_phase == 0 && flat) st.intro_phase = 1;
+        else if (st.intro_phase == 1 && !flat) st.intro_phase = 2;
+        /* The opening ends with the battle's picture: the game's first
+         * message ("Grave!!") then waits for Confirm, which must reach it. */
+        if (st.intro_phase == 2) st.battle_intro = 0;
+    }
+    return st.battle_intro;
+}
+/* The field's picture still shows (the room drawing and the lighting go on). */
+int fe_battle_intro_field(void) { return fe_battle_intro() && st.intro_phase == 0; }
+/* Not yet the battle's picture: the field, or the black after it (fe_scene keeps the field's layout). */
+int fe_battle_intro_before(void) { return fe_battle_intro() && st.intro_phase < 2; }
+void fe_battle_intro_reset(void) { st.battle_intro = 0; st.intro_last_mode = -1; st.intro_phase = 0; }
+
+/* No settings file yet: the window starts with the Modern preset (main.c). */
+int fe_first_start(void) { return st.first_start; }
+void fe_first_start_preset(void) {
+    if (!st.first_start) return;
+    fe_settings_preset(&fe.s, FE_PRESET_MODERN);
+    fe_settings_changed();
+}
+
 int fe_setting(const char *key) {
+    if (!strcmp(key, "preset")) return fe_settings_preset_of(&fe.s);
+    if (!strcmp(key, "aspect")) return fe.s.display_mode ? (fe.s.safe_full ? 2 : 1) : 0;
     int *v = fe_setting_ptr(&fe.s, key);
     return v ? *v : -1;
 }
@@ -185,7 +279,9 @@ void fe_slots_refresh(void) {
         for (int i = 7; i >= 0; i--) when = (when << 8) | meta[8 + i];
         struct tm *tm = fe_test_clock ? gmtime(&when) : localtime(&when);
         if (tm) snprintf(info->date, sizeof(info->date), "%02d/%02d %02d:%02d", tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min);
+        info->when = (int64_t)when;
         info->room = meta[16];
+        info->cheats = meta[17] & 1;
         memcpy(info->actor, meta + 18, 7);
         info->actor[7] = 0;
         memcpy(info->thumb, meta + 26, sizeof(info->thumb));
@@ -218,6 +314,7 @@ int fe_slot_save(int slot, char *message, size_t message_len) {
     int room;
     active_actor(actor, &room);
     meta[16] = (uint8_t)room;
+    meta[17] = (uint8_t)(st.cheated || fe_cheat_flags() ? 1 : 0);   /* "cheats used" */
     memcpy(meta + 18, actor, 8);
     const uint32_t *src = sh_machine_argb();
     uint32_t *thumb = (uint32_t *)(meta + 26);
@@ -258,6 +355,8 @@ static int slot_record(int slot, uint8_t out[FE_MAP_RECORD]) {
 }
 
 int fe_slot_load(int slot, char *message, size_t message_len) {
+    st.title_done = 0;
+    st.start_pulse = 0;
     char path[1200], name[16], error[300];
     uint8_t *state;
     size_t len;
@@ -273,6 +372,11 @@ int fe_slot_load(int slot, char *message, size_t message_len) {
     if (!ok) { snprintf(message, message_len, "%s: %s", name, error); return 0; }
     uint8_t record[FE_MAP_RECORD];
     fe_map_record_set(slot_record(slot, record) ? record : NULL);
+    st.cheated = fe_slot_info(slot)->cheats;
+    fe_battle_reset();
+    fe_inventory_reset();
+    fe_battle_intro_reset();
+    fe_sound_reset();
     st.suppress = raw_buttons();
     st.confirm_pulse = 0;
     st.last_room = -1;
@@ -402,7 +506,7 @@ static void game_action(int a) {
     case ACT_CONFIRM:
         /* During a room change (game mode 5), Confirm skips ahead: the same
          * frames run fast, with no input, so the result is identical. */
-        if (sh_machine_ram()[0x51] == 5) { st.skip = 1; return; }
+        if (sh_machine_ram()[0x51] == 5 || (sh_machine_ram()[0x51] == 10 && fe_battle_intro())) { st.skip = 1; return; }
         st.confirm_pulse = 1; sh_confirm_press(); break;
     case ACT_SWITCH:
         if (!sh_wheel_ready()) { sh_shortcut(1); break; }   /* reports why it cannot */
@@ -624,9 +728,97 @@ void fe_update(double now_ms) {
     }
 }
 
+/* ---- The title menu ----
+ *
+ * The game's title answers only Start. Start runs game mode 2 ($05:AB17),
+ * which continues the game save when there is one and otherwise starts a new
+ * game (the name entry, $CBED). Its test: the work area's save flag $617B is
+ * set (the Save command sets it, $DA9A), the save area carries the signature
+ * at $7FFB-$7FFD (the three bytes at $05:AB44, read from the player's ROM),
+ * and the 16-bit sum of $7100-$7FFD ($03:BF8F) equals $7FFE/$7FFF. A new
+ * game replaces the save area with one whose flag is clear as soon as its
+ * name entry starts, so a game that was never saved has no Continue.
+ *
+ * The title menu chooses the game's own branch: Continue and New game both
+ * press Start. New game over a save first clears $617B, so the test fails as
+ * it would with no save; that flag is the only value written. Continue with
+ * no game save loads the newest save state instead. */
+static int save_area_valid(const uint8_t *cart) {
+    const uint8_t *prg = fe_room_prg();
+    if (!prg) return 0;
+    for (int i = 0; i < 3; i++)
+        if (cart[0x1ffb + i] != prg[5 * 0x4000 + 0x2b44 + i]) return 0;
+    unsigned sum = 0;
+    for (int a = 0x1100; a < 0x1ffe; a++) sum += cart[a];
+    return (sum & 0xffff) == (unsigned)(cart[0x1ffe] | cart[0x1fff] << 8);
+}
+
+/* Start at the title would continue the game's save. */
+int fe_title_game_save(void) {
+    uint8_t cart[8192];
+    return sh_machine_battery(cart) && cart[0x17b] && save_area_valid(cart);
+}
+
+/* The most recently written save state, or -1. */
+int fe_title_newest_slot(void) {
+    int best = -1;
+    for (int s = 0; s < FE_SLOTS; s++)
+        if (st.slots[s].used && (best < 0 || st.slots[s].when > st.slots[best].when)) best = s;
+    return best;
+}
+
+int fe_title_can_continue(void) { return fe_title_game_save() || fe_title_newest_slot() >= 0; }
+
+int fe_title_continue(char *message, size_t len) {
+    message[0] = 0;
+    if (fe_title_game_save()) {
+        st.start_pulse = 1;
+        st.title_done = 1;
+        return 1;
+    }
+    int s = fe_title_newest_slot();
+    if (s < 0) { snprintf(message, len, "Nothing to continue yet."); return 0; }
+    return fe_slot_load(s, message, len);
+}
+
+void fe_title_new_game(void) {
+    if (fe_title_game_save()) sh_machine_poke(0x617b, 0);
+    st.start_pulse = 1;
+    st.title_done = 1;
+}
+
+/* The pause menu's Reset: the game's own Save ends with "Hold RESET to
+ * save the data", and its Continue is at the title. */
+int fe_reset(char *message, size_t len) {
+    char error[300];
+    saves_sync();
+    if (!sh_machine_reset(error, sizeof(error))) { snprintf(message, len, "%s", error); return 0; }
+    fe_battle_intro_reset();
+    fe_sound_reset();
+    st.title_done = 0;
+    st.start_pulse = 0;
+    st.skip = 0;
+    st.cheated = 0;
+    st.requests |= FE_REQ_AUDIO_RESET;
+    message[0] = 0;
+    return 1;
+}
+
+static void title_after_frame(void) {
+    const uint8_t *r = sh_machine_ram();
+    if (!(r[0x50] == 0 && r[0x51] == 1)) { st.title_done = 0; return; }
+    /* $52=1: the title is drawn and waits for Start ($02:BAA9). */
+    if (r[0x52] != 1 || st.title_done || st.start_pulse || !fe.s.title_menu || fe_menu_visible() || fe_map_visible()) return;
+    st.title_done = 1;
+    fe_slots_refresh();
+    fe_menu_show_title(st.now);
+    st.nav_held = -1;
+}
+
 /* ---- Frames ---- */
 
-int fe_running(void) { return !fe_menu_visible() && !fe.paused && !st.wheel_open; }
+/* The title menu does not pause: the game waits at its title, with its music. */
+int fe_running(void) { return (!fe_menu_visible() || fe_menu_title()) && !fe.paused && !st.wheel_open; }
 
 static int ff_held(void) {
     const FeBinding *b = &fe.s.bind[ACT_FAST_FORWARD];
@@ -635,8 +827,9 @@ static int ff_held(void) {
 int fe_speed(void) {
     static const int speeds[4] = {2, 3, 4, 8};
     if (!fe_running()) return 1;
+    fe_battle_intro();   /* follows the game mode from frame to frame */
     if (st.skip) {
-        if (sh_machine_ram()[0x51] == 5) return 16;   /* skipping a room change */
+        if (sh_machine_ram()[0x51] == 5 || (sh_machine_ram()[0x51] == 10 && fe_battle_intro())) return 16;   /* skipping a room change or a battle's opening */
         st.skip = 0;
     }
     int on = fe.s.ff_toggle ? st.ff_on : ff_held();
@@ -651,15 +844,42 @@ void fe_frame(void) {
     st.confirm_pulse = 0;
     const uint8_t *before = sh_machine_ram();
     if (st.skip) buttons &= ~128u;   /* the skip passes no input */
+    /* The redesigned battle's command bar is one row: Left and Right reach
+     * the game as its own Up and Down, which step its cursor through the
+     * same order (battle.c). A direction already held when the bar appears
+     * waits for its release. */
+    int command = fe_battle_command_open() && fe_battle_frame(), bar = command && st.battle_fit;
+    if (bar && !st.bar_open) { st.suppress |= raw & 3u; buttons &= ~(raw & 3u); }
+    st.bar_open = command;
+    if (bar) {
+        unsigned lr = buttons & 3u;
+        buttons &= ~3u;
+        if (lr & 2) buttons |= 8;
+        if (lr & 1) buttons |= 4;
+    }
+    /* The inventory's columns: Down on a column's last row stays there
+     * (the game would go on to the next column's top; inventory.c). */
+    if (fe_inventory_active(st.inv_fit) && fe_inventory_block_down()) buttons &= ~4u;
     /* The title screen only answers Start; Confirm starts the game there too. */
     if (before[0x50] == 0 && before[0x51] == 1 && (buttons & 128)) buttons |= 16;
+    /* Behind the title menu the game gets no input, then one Start. */
+    if (fe_menu_visible()) buttons = 0;
+    if (st.start_pulse) { buttons = 16; st.start_pulse = 0; }
+    fe_sound_before();
     sh_machine_frame(buttons);
     const int16_t *pcm;
     size_t n = sh_machine_audio(&pcm);
+    if (n > 2048) n = 2048;
+    memcpy(st.audio, pcm, n * sizeof(int16_t));
+    fe_sound_after(st.audio, n);   /* the music under effects (sound.c) */
     int gain = fe.s.mute || fe_speed() > 1 ? 0 : fe.s.volume;   /* fast-forward is silent, as in the browser */
-    for (size_t i = 0; i < n && i < 2048; i++) st.audio[i] = (int16_t)(pcm[i] * gain / 10);
-    st.audio_n = n < 2048 ? n : 2048;
+    for (size_t i = 0; i < n; i++) st.audio[i] = (int16_t)(st.audio[i] * gain / 10);
+    st.audio_n = n;
     fe_map_after_frame();
+    fe_battle_after_frame();
+    fe_inventory_after_frame();
+    title_after_frame();
+    if (fe_cheat_flags()) st.cheated = 1;
     if (++st.frames % 30 == 0) saves_sync();
     switch (sh_notice()) {
     case 1: fe_notice("No adjacent character can join this group."); break;
@@ -682,7 +902,7 @@ size_t fe_audio(const int16_t **samples) {
 
 /* ---- Prompts ---- */
 
-static int confirm_glyph(int *is_pad) {
+int fe_confirm_glyph(int *is_pad) {
     *is_pad = fe.last_pad;
     return *is_pad ? fe.s.bind[ACT_CONFIRM].pad : fe.s.bind[ACT_CONFIRM].key[0];
 }
@@ -705,7 +925,7 @@ static void draw_prompt(void) {
     if (!fe.s.prompts || fe_menu_visible()) return;
     int row = 0, scene = prompt_scene(&row), is_pad;
     if (!scene) return;
-    int code = confirm_glyph(&is_pad);
+    int code = fe_confirm_glyph(&is_pad);
     if (is_pad ? code < 0 : code <= 0) return;
     uint32_t small[40 * 14];
     FeCanvas c;
@@ -739,10 +959,71 @@ int fe_prompt_rect(int *x, int *y, int *w, int *h) {
 
 const uint32_t *fe_picture(void) {
     memcpy(st.picture, fe.s.steady_sprites ? sh_machine_field_argb() : sh_machine_argb(), sizeof(st.picture));
+    if (fe.s.font) fe_font_picture(st.picture, fe.s.font);
     if (fe.s.tool_icons) fe_draw_tool_icons(st.picture);
     draw_prompt();
     return st.picture;
 }
+
+/* The game's picture with the sides for the layout: black, or in a battle the
+ * widened corridor (wide.c). */
+const uint32_t *fe_wide_picture(const FeLayout *l) {
+    const uint32_t *pic = fe_picture();
+    st.clear = 0xff000000u;
+    fe_room_clear();
+    if (l->pic_w <= 256) {
+        if (fe.s.lighting) fe_light(st.picture, 256, 0);
+        return pic;
+    }
+    if (st.wide_w != l->pic_w || !st.wide) {
+        free(st.wide);
+        st.wide = malloc((size_t)l->pic_w * 240 * 4);
+        st.wide_w = st.wide ? l->pic_w : 0;
+        if (!st.wide) return pic;
+    }
+    int pw = l->pic_w, e = l->pic_e;
+    for (int y = 0; y < 240; y++) {
+        uint32_t *row = st.wide + (size_t)y * pw;
+        for (int x = 0; x < e; x++) row[x] = 0xff000000u;
+        memcpy(row + e, pic + y * 256, 256 * 4);
+        for (int x = e + 256; x < pw; x++) row[x] = 0xff000000u;
+    }
+    int scene = fe_scene(sh_machine_ram());
+    if ((scene == SCENE_FIELD || scene == SCENE_FIELD_WINDOW) && fe.s.wide_rooms && !fe_room_extend(st.wide, pw, e, pic, 1)) {
+        /* The room could not be drawn this frame: black sides, as without it. */
+        for (int y = 0; y < 240; y++) {
+            uint32_t *row = st.wide + (size_t)y * pw;
+            for (int x = 0; x < e; x++) row[x] = 0xff000000u;
+            memcpy(row + e, pic + y * 256, 256 * 4);
+            for (int x = e + 256; x < pw; x++) row[x] = 0xff000000u;
+        }
+    }
+    if (fe.s.lighting) fe_light(st.wide, pw, e + fe_room_shift());
+    if (fe_inventory_active(st.inv_fit)) {
+        /* The inventory: the game's windows stay out, and the field behind
+         * the panel is dimmed to 35% and half desaturated. */
+        for (size_t i = 0; i < (size_t)pw * 240; i++) {
+            uint32_t v = st.wide[i];
+            int r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255, l = (r * 77 + g * 150 + b * 29) >> 8;
+            r = (r + l) * 35 / 200; g = (g + l) * 35 / 200; b = (b + l) * 35 / 200;
+            st.wide[i] = 0xff000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+        }
+    } else fe_room_paste_windows(st.wide, pw);
+    if (scene == SCENE_BATTLE) {
+        uint32_t bg = fe_battle_extend(st.wide, pw, e);
+        if (bg) st.clear = bg;
+        if (bg && l->battle) {
+            /* The redesign: the game's windows give way to the centre
+             * window, and the wall fades toward the frame's edges. */
+            for (int y = BATTLE_WINDOWS_ROW; y < 240; y++)
+                for (int x = 0; x < pw; x++) st.wide[(size_t)y * pw + x] = bg;
+            fe_battle_fade(st.wide, pw, e);
+        }
+    }
+    return st.wide;
+}
+
+uint32_t fe_clear_color(void) { return st.clear; }
 
 /* ---- Layout and overlay ---- */
 
@@ -759,13 +1040,12 @@ void fe_layout(int ww, int wh, FeLayout *o) {
     double z = 0;
     int u = 1, extra = fe.s.ui_large ? 1 : 0;
     o->wide = fe.s.display_mode == 1;
-    o->safe_w = ww;
-    if (o->wide) {
-        /* The safe area: a centred 16:9 region, or the whole frame. */
-        o->safe_w = fe.s.safe_full || (long)ww * 9 <= (long)wh * 16 ? ww : wh * 16 / 9;
-        o->safe_x = (ww - o->safe_w) / 2;
-        o->panels = fe.s.party_panels;
-    }
+    /* The safe area: a centred 16:9 region, or the whole frame. The panels
+     * sit in it in Widescreen, and beside the 4:3 picture too where the
+     * window has room (owner request, December 6, 2026). */
+    o->safe_w = fe.s.safe_full || (long)ww * 9 <= (long)wh * 16 ? ww : wh * 16 / 9;
+    o->safe_x = (ww - o->safe_w) / 2;
+    o->panels = fe.s.party_panels;
     if (fe.s.integer_scale) {
         int zmax = ww / 256 < wh / ah ? ww / 256 : wh / ah;
         if (zmax >= 1) {
@@ -805,11 +1085,49 @@ void fe_layout(int ww, int wh, FeLayout *o) {
     int w = (int)(256 * z), h = (int)(ah * z);
     o->game_w = w; o->game_h = h;
     o->game_x = (ww - w) / 2; o->game_y = (wh - h) / 2;
-    if (o->wide) {
+    /* Wide: picture columns out to both window edges, at the playfield's scale. */
+    o->pic_e = o->wide ? (int)(((long)o->game_x * 256 + w - 1) / w) : 0;
+    if (o->pic_e > 4096) o->pic_e = 4096;
+    o->pic_w = 256 + 2 * o->pic_e;
+    st.side_fit = 0;
+    if (o->wide && !o->panels) {
+        /* Without the party panels the playfield keeps its full size. The
+         * inventory follows the world's scale (one more with Large UI) as far
+         * as it fits (December 6, 2026: it was drawn at one window pixel per
+         * UI pixel). The map and Controls panels, which have settings of
+         * their own, take the largest scale up to that at which they fit
+         * beside the playfield, and give way where none does. */
+        int ui = (int)z + extra, inv = ui, side = ui;
+        if (ui < 1) ui = inv = side = 1;
+        while (inv > 1 && (ww / inv < 464 || wh / inv < 232)) inv--;
+        while (side > 1 && wide_need(z, side) > o->safe_w + 1) side--;
+        st.side_fit = wide_need(z, side) <= o->safe_w + 1;
+        u = fe_inventory_active(1) ? inv : side;
+    }
+    if (o->wide || o->panels) {
         o->hud_scale = u;
         o->hud_w = ww / u; o->hud_h = wh / u;
         o->hud_x = (ww - o->hud_w * u) / 2; o->hud_y = (wh - o->hud_h * u) / 2;
     }
+    /* The redesigned battle needs both panels and the centre window side by
+     * side in the safe area (640 UI pixels), and the corridor's 112 rows, a
+     * gap and the window stacked in the height. Then, during a battle, the
+     * picture moves up so that block is centred (owner mockup, December 5,
+     * 2026). Elsewhere, or where it does not fit, nothing changes. */
+    st.battle_fit = 0;
+    if (o->wide && o->panels) {
+        int block = BATTLE_VIEW_ROWS * h / 240 + (8 + FE_BATTLE_H) * u;
+        int across = 2 * (FE_PANEL_MARGIN + FE_PANEL_W + 8) + FE_BATTLE_W;
+        st.battle_fit = o->safe_w / u >= across && block <= wh - 2 * u;
+        if (st.battle_fit && fe_battle_frame()) {
+            int gy = (wh - block) / 2 - BATTLE_VIEW_TOP * h / 240;
+            o->game_y = gy > 0 ? gy : 0;
+            o->battle = 1;
+        }
+    }
+    /* The inventory panel (inventory.c): 448 by 216 UI pixels at most, in
+     * Widescreen only. */
+    st.inv_fit = o->wide && o->hud_scale && o->hud_w >= 464 && o->hud_h >= 232;
     /* The menu's pixel grid: 8 px text stays at least 1/30 of the window
      * height when the window is 720 px or taller (docs/frontend.md). */
     int target = fe.s.ui_large ? 180 : 240, least = fe.s.ui_large ? 152 : 184;
@@ -867,7 +1185,32 @@ int fe_panel_rect(int element, int *x, int *y, int *w, int *h) {
  * in classified scenes; anything else keeps the plain composition. */
 const uint32_t *fe_hud(const FeLayout *l) {
     memset(st.panel_on, 0, sizeof(st.panel_on));
-    if (!l->wide || !l->panels) return NULL;
+    if (fe_inventory_active(st.inv_fit)) {
+        /* The inventory replaces the game's Item windows; the party panels
+         * step back while it is up. */
+        int w = l->hud_w, h = l->hud_h;
+        if (w != st.hud_w || h != st.hud_h || !st.hud) {
+            free(st.hud);
+            st.hud = malloc((size_t)w * h * 4);
+            st.hud_w = w; st.hud_h = h;
+            if (!st.hud) { st.hud_w = st.hud_h = 0; return NULL; }
+        }
+        memset(st.hud, 0, (size_t)w * h * 4);
+        FeCanvas c;
+        fe_canvas_from(&c, st.hud, w, h);
+        int iw = fe_inventory_width(), ih = fe_inventory_height(), u = l->hud_scale;
+        int x = (w - iw) / 2, y = (h - ih) / 2;
+        fe_draw_inventory(&c, x, y);
+        st.panel_on[EL_INVENTORY] = 1;
+        st.panel_rect[EL_INVENTORY][0] = l->hud_x + x * u; st.panel_rect[EL_INVENTORY][1] = l->hud_y + y * u;
+        st.panel_rect[EL_INVENTORY][2] = iw * u; st.panel_rect[EL_INVENTORY][3] = ih * u;
+        return st.hud;
+    }
+    /* Life and Tool are the party panels; the map panel and the Controls
+     * hints have settings of their own and show in Widescreen without the
+     * party panels too (December 6, 2026, owner report). */
+    if (!l->panels && !(st.side_fit && l->hud_scale && ((fe.s.map_panel && fe_map_panel_available()) || fe.s.control_hints)))
+        return NULL;
     const SceneLayout *scene = fe_scene_layout(fe_scene(sh_machine_ram()));
     if (!scene->rule_count) return NULL;
     int w = l->hud_w, h = l->hud_h, u = l->hud_scale;
@@ -882,40 +1225,141 @@ const uint32_t *fe_hud(const FeLayout *l) {
     fe_canvas_from(&c, st.hud, w, h);
     int safe0 = (l->safe_x - l->hud_x + u - 1) / u, safe1 = (l->safe_x + l->safe_w - l->hud_x) / u;
     int mid = (l->game_y + l->game_h / 2 - l->hud_y) / u;
+    if (l->battle) {
+        /* The redesigned battle: the centre window under the corridor, Life
+         * and Tool raised beside it over the wall's bottom rows. */
+        int vb = (l->game_y + BATTLE_VIEW_BOTTOM * l->game_h / 240 - l->hud_y + u - 1) / u;
+        int top = vb - FE_BATTLE_RAISE, cy = vb + 8;
+        if (top < 8) top = 8;
+        int lx = safe0 + FE_PANEL_MARGIN, tx = safe1 - FE_PANEL_MARGIN - FE_PANEL_W;
+        int cx = (safe0 + safe1) / 2 - FE_BATTLE_W / 2;
+        int lh = fe_life_height(), room = (h - 8 - top) & ~7;
+        int th = fe_tool_height_within(room);
+        if (th > room) th = room;
+        fe_draw_life(&c, lx, top, 1);
+        fe_draw_tool(&c, tx, top, room, 1);
+        fe_draw_battle(&c, cx, cy, st.picture);
+        int rects[3][5] = {{EL_LIFE, lx, top, FE_PANEL_W, lh}, {EL_TOOL, tx, top, FE_PANEL_W, th},
+                           {EL_BATTLE, cx, cy, FE_BATTLE_W, FE_BATTLE_H}};
+        for (int i = 0; i < 3; i++) {
+            int e = rects[i][0];
+            st.panel_on[e] = 1;
+            st.panel_rect[e][0] = l->hud_x + rects[i][1] * u; st.panel_rect[e][1] = l->hud_y + rects[i][2] * u;
+            st.panel_rect[e][2] = rects[i][3] * u; st.panel_rect[e][3] = rects[i][4] * u;
+        }
+        return st.hud;
+    }
     for (int i = 0; i < scene->rule_count; i++) {
         const LayoutRule *r = &scene->rules[i];
+        if ((r->element == EL_LIFE || r->element == EL_TOOL) && !l->panels) continue;
         if (r->element == EL_HINTS && !fe.s.control_hints) continue;
         if (r->element == EL_MAP && (!fe.s.map_panel || !fe_map_panel_available())) continue;
         int pw = FE_PANEL_W, ph = r->element == EL_LIFE ? fe_life_height() : r->element == EL_TOOL ? fe_tool_height()
                                  : r->element == EL_MAP ? fe_map_panel_height() : fe_hints_height();
         if (ph > h - 16) ph = (h - 16) & ~7;
-        int left = r->anchor == ANCHOR_LEFT_CENTER || r->anchor == ANCHOR_LEFT_TOP || r->anchor == ANCHOR_LEFT_BOTTOM;
+        int left = r->anchor == ANCHOR_LEFT_CENTER || r->anchor == ANCHOR_LEFT_TOP || r->anchor == ANCHOR_LEFT_BOTTOM ||
+                   r->anchor == ANCHOR_LEFT_WINDOWS;
+        int beside = r->anchor == ANCHOR_LEFT_WINDOWS || r->anchor == ANCHOR_RIGHT_WINDOWS;
         int x = left ? safe0 + r->margin : safe1 - r->margin - pw;
         int top = (l->game_y - l->hud_y) / u, bottom = (l->game_y + l->game_h - l->hud_y) / u;
-        /* The map sits under Tool: it takes the room left down to the
-         * window's foot, at most its full height, and gives way below 64. */
-        if (r->element == EL_MAP && st.panel_on[EL_TOOL]) {
-            int room = h - 8 - ((st.panel_rect[EL_TOOL][1] - l->hud_y + st.panel_rect[EL_TOOL][3]) / u + 8);
-            if (room < ph) ph = room & ~7;
-            if (ph < 64) continue;
-        }
         int y = r->anchor == ANCHOR_LEFT_TOP || r->anchor == ANCHOR_RIGHT_TOP ? top
               : r->anchor == ANCHOR_LEFT_BOTTOM || r->anchor == ANCHOR_RIGHT_BOTTOM ? bottom - ph
-              : r->anchor == ANCHOR_RIGHT_FOOT ? h - 8 - ph : mid - ph / 2;
+              : r->anchor == ANCHOR_RIGHT_FOOT ? h - 8 - ph
+              : beside ? (l->game_y + BATTLE_WINDOWS_ROW * l->game_h / 240 - l->hud_y + u - 1) / u : mid - ph / 2;
+        /* Beside the battle windows Tool takes the room down to the foot;
+         * Life keeps its height and rises if it must. */
+        if (beside && r->element == EL_TOOL && y + ph > h - 8) ph = (h - 8 - y) & ~7;
+        /* The map sits under Tool: it takes the room left down to the
+         * window's foot, at most its full height. Tool grows with the items
+         * carried, and a full-width safe area on a wide window makes UI
+         * pixels larger, so where that leaves less than 64 the map moves
+         * under Life, at the left foot, and the Controls hints give way to
+         * it (the player turned the map on; the hints are on by default).
+         * Where neither fits, it gives way. */
+        if (r->element == EL_MAP) {
+            int under = st.panel_on[EL_TOOL]
+                ? (st.panel_rect[EL_TOOL][1] - l->hud_y + st.panel_rect[EL_TOOL][3]) / u + 8 : 8;
+            int room = h - 8 - under;
+            if (room < 64 && st.panel_on[EL_LIFE]) {
+                under = (st.panel_rect[EL_LIFE][1] - l->hud_y) / u + fe_life_height() + 8;
+                room = h - 8 - under;
+                x = safe0 + r->margin;
+            }
+            if (room < ph) ph = room & ~7;
+            if (ph < 64) continue;
+            y = h - 8 - ph;
+        }
         if (y < 8) y = 8;
         if (y + ph > h - 8) y = h - 8 - ph;
         /* Below Life only when it clears it; otherwise the hints give way. */
         if (r->element == EL_HINTS && st.panel_on[EL_LIFE] && y < (st.panel_rect[EL_LIFE][1] - l->hud_y) / u + fe_life_height() + 8) continue;
-        if (r->element == EL_LIFE) fe_draw_life(&c, x, y);
-        else if (r->element == EL_TOOL) fe_draw_tool(&c, x, y, ph);
+        if (r->element == EL_HINTS && st.panel_on[EL_MAP] && st.panel_rect[EL_MAP][0] == l->hud_x + x * u) continue;   /* the map took its place */
+        if (r->element == EL_LIFE) fe_draw_life(&c, x, y, 0);
+        else if (r->element == EL_TOOL) fe_draw_tool(&c, x, y, ph, 0);
         else if (r->element == EL_MAP) fe_draw_map_panel(&c, x, y, pw, ph, st.now);
         else fe_draw_hints(&c, x, y);
         st.panel_on[r->element] = 1;
         st.panel_rect[r->element][0] = l->hud_x + x * u; st.panel_rect[r->element][1] = l->hud_y + y * u;
         st.panel_rect[r->element][2] = pw * u;
-        st.panel_rect[r->element][3] = (r->element == EL_TOOL ? (fe_tool_height() < ph ? fe_tool_height() : ph) : ph) * u;
+        st.panel_rect[r->element][3] = (r->element == EL_TOOL ? (fe_tool_height_within(ph) < ph ? fe_tool_height_within(ph) : ph) : ph) * u;
     }
     return st.hud;
+}
+
+/* CRT over the panels (owner, December 6, 2026: the CRT "doesn't affect
+ * the UI elements of our making like battle UI or party panels"). With the
+ * panels on, the filter takes the whole window at the playfield's pixel
+ * grid: the picture, extended to the window's edges in the clear colour,
+ * with the HUD (panels and the battle screen) drawn in at each cell's
+ * centre, so the tube covers all of it. Menus stay on top, unfiltered. */
+const uint32_t *fe_crt_source(const FeLayout *l, const uint32_t *pic, const uint32_t *hud, int ww, int wh, FeCrtSource *o) {
+    float cw = (float)l->game_w / 256.0f, ch = (float)l->game_h / 240.0f;
+    if (cw <= 0 || ch <= 0) return NULL;
+    float ox = (float)l->game_x - (float)l->pic_e * cw;   /* window x of the picture's column 0 */
+    int left = ox > 0 ? (int)ceilf(ox / cw) : 0;
+    float right_room = (float)ww - (ox + (float)l->pic_w * cw);
+    int right = right_room > 0 ? (int)ceilf(right_room / cw) : 0;
+    int top = l->game_y > 0 ? (int)ceilf((float)l->game_y / ch) : 0;
+    float below = (float)(wh - l->game_y - l->game_h);
+    int bottom = below > 0 ? (int)ceilf(below / ch) : 0;
+    int w = left + l->pic_w + right, h = top + 240 + bottom;
+    size_t n = (size_t)w * h;
+    if (st.crt_len < n) {
+        uint32_t *b = realloc(st.crt, n * 4);
+        if (!b) return NULL;
+        st.crt = b;
+        st.crt_len = n;
+    }
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = st.crt + (size_t)y * w;
+        int py = y - top;
+        if (py < 0 || py >= 240) {
+            for (int x = 0; x < w; x++) row[x] = st.clear;
+            continue;
+        }
+        for (int x = 0; x < left; x++) row[x] = st.clear;
+        memcpy(row + left, pic + (size_t)py * l->pic_w, (size_t)l->pic_w * 4);
+        for (int x = left + l->pic_w; x < w; x++) row[x] = st.clear;
+    }
+    o->w = w; o->h = h;
+    o->x = ox - (float)left * cw;
+    o->y = (float)l->game_y - (float)top * ch;
+    o->cw = cw; o->ch = ch;
+    if (!hud) return st.crt;
+    int u = l->hud_scale;
+    for (int y = 0; y < h; y++) {
+        int hy = (int)floorf((o->y + ((float)y + 0.5f) * ch - (float)l->hud_y) / (float)u);
+        if (hy < 0 || hy >= l->hud_h) continue;
+        const uint32_t *hrow = hud + (size_t)hy * l->hud_w;
+        uint32_t *row = st.crt + (size_t)y * w;
+        for (int x = 0; x < w; x++) {
+            int hx = (int)floorf((o->x + ((float)x + 0.5f) * cw - (float)l->hud_x) / (float)u);
+            if (hx < 0 || hx >= l->hud_w) continue;
+            uint32_t s = hrow[hx];
+            if (s >> 24) row[x] = s | 0xff000000u;
+        }
+    }
+    return st.crt;
 }
 
 const uint32_t *fe_overlay(const FeLayout *l) {
@@ -931,7 +1375,11 @@ const uint32_t *fe_overlay(const FeLayout *l) {
     memset(st.overlay, 0, (size_t)w * h * 4);
     FeCanvas c;
     fe_canvas_from(&c, st.overlay, w, h);
-    if (menu) fe_menu_draw(&c, st.now);
+    if (menu) {
+        int s = l->canvas_scale;
+        fe_menu_game_rect((l->game_x - l->canvas_x) / s, (l->game_y - l->canvas_y) / s, l->game_w / s, l->game_h / s);
+        fe_menu_draw(&c, st.now);
+    }
     else if (st.wheel_open) fe_draw_wheel(&c, st.wheel_sel, st.wheel_mask, sh_active_actor());
     else if (fe_map_visible()) fe_map_draw(&c, st.now);
     if (!menu) draw_notice(&c);
@@ -941,20 +1389,18 @@ const uint32_t *fe_overlay(const FeLayout *l) {
 void fe_compose(int ww, int wh, uint32_t *out) {
     FeLayout l;
     fe_layout(ww, wh, &l);
-    const uint32_t *pic = fe_picture();
-    for (int i = 0; i < ww * wh; i++) out[i] = 0xff000000u;
-    const uint32_t *tex = l.wide ? fe_fill_texture() : NULL;
-    if (tex) {   /* nearest, one texel per NES pixel */
-        int rx, ry, rw, rh;
-        fe_fill_rect(&l, &rx, &ry, &rw, &rh);
-        for (int y = ry < 0 ? 0 : ry; y < ry + rh && y < wh; y++)
-            for (int x = rx < 0 ? 0 : rx; x < rx + rw && x < ww; x++)
-                out[y * ww + x] = tex[(int)((long)(y - ry) * FE_FILL_TEX_H / rh) * FE_FILL_TEX_W + (int)((long)(x - rx) * FE_FILL_TEX_W / rw)];
-    }
+    const uint32_t *pic = fe_wide_picture(&l);
+    for (int i = 0; i < ww * wh; i++) out[i] = st.clear;
+    /* Nearest, as the host draws it: columns pic_e..pic_e+255 cover the game
+     * rectangle exactly, and the rest continue at the same scale. */
     for (int y = 0; y < l.game_h; y++) {
-        const uint32_t *row = pic + (y * 240 / l.game_h) * 256;
-        uint32_t *dst = out + (l.game_y + y) * ww + l.game_x;
-        for (int x = 0; x < l.game_w; x++) dst[x] = row[x * 256 / l.game_w];
+        const uint32_t *row = pic + (size_t)(y * 240 / l.game_h) * l.pic_w;
+        uint32_t *dst = out + (l.game_y + y) * ww;
+        for (int x = 0; x < ww; x++) {
+            long rel = x - l.game_x;
+            long col = (rel >= 0 ? rel * 256 / l.game_w : -((-rel * 256 + l.game_w - 1) / l.game_w)) + l.pic_e;
+            if (col >= 0 && col < l.pic_w) dst[x] = row[col];
+        }
     }
     const uint32_t *hud = fe_hud(&l);
     if (hud) {
@@ -1000,6 +1446,8 @@ int fe_init(const FeConfig *cfg, char *error, size_t error_len) {
     fe_font_load(cfg->image, cfg->image_len);
     fe_items_load(cfg->image, cfg->image_len);
     fe_map_load(cfg->image, cfg->image_len);
+    fe_room_load(cfg->image, cfg->image_len);
+    fe_sound_reset();
     if (st.battery_path[0]) {   /* <hash>.sav -> <hash>.map */
         char map_path[1100];
         snprintf(map_path, sizeof(map_path), "%s", st.battery_path);
@@ -1009,10 +1457,14 @@ int fe_init(const FeConfig *cfg, char *error, size_t error_len) {
         fe_map_record_open(map_path);
     } else fe_map_record_open(NULL);
     char message[200];
+    FILE *had = sh_fopen(fe.settings_path, "rb");
+    st.first_start = !had;
+    if (had) fclose(had);
     fe_settings_load(fe.settings_path, &fe.s, message, sizeof(message));
     if (message[0]) fe_notice(message);
     st.last_volume = fe.s.volume;
     sh_fast_text(fe.s.fast_text);
+    sh_cheats(fe_cheat_flags());
     fe_slots_refresh();
     return 1;
 }

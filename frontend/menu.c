@@ -1,5 +1,9 @@
 /* The in-game menu: one panel over the dimmed, frozen game.
  *
+ * At the title the same menu opens as the title menu (Continue, New game,
+ * Load state, Options, Quit): a compact list under the game's logo, with the
+ * title running behind it. Its Options and Load state are the pages below.
+ *
  * Pause list -> Save state | Load state | Settings (tabs) -> Remap controls
  *            -> Controls (legend) | Quit
  * Depth is at most two levels below the pause list. Left and Right change a
@@ -10,12 +14,12 @@
 #include <string.h>
 #include "fe_internal.h"
 
-enum { P_PAUSE, P_SAVE, P_LOAD, P_SETTINGS, P_REMAP, P_LEGEND, P_COUNT };
+enum { P_PAUSE, P_SAVE, P_LOAD, P_SETTINGS, P_REMAP, P_LEGEND, P_TITLE, P_COUNT };
 enum { R_ACTION, R_SUB, R_CHOICE, R_SLIDER, R_BIND, R_SLOT, R_INFO, R_TEXT };
-enum { CMD_RESUME, CMD_SAVE, CMD_LOAD, CMD_SETTINGS, CMD_LEGEND, CMD_QUIT, CMD_REMAP, CMD_RESET_ALL };
+enum { CMD_RESUME, CMD_SAVE, CMD_LOAD, CMD_SETTINGS, CMD_LEGEND, CMD_QUIT, CMD_REMAP, CMD_RESET_ALL, CMD_GIVE, CMD_WARP, CMD_UNLOCK, CMD_CONTINUE, CMD_NEW_GAME, CMD_RESET };
 enum { M_NONE, M_CONFIRM, M_CAPTURE };
-enum { ASK_QUIT, ASK_RESET_ALL, ASK_OVERWRITE, ASK_SWAP };
-enum { TAB_DISPLAY, TAB_AUDIO, TAB_CONTROLS, TAB_GAMEPLAY, TAB_ACCESS, TAB_COUNT };
+enum { ASK_QUIT, ASK_RESET_ALL, ASK_OVERWRITE, ASK_SWAP, ASK_NEW_GAME, ASK_RESET };
+enum { TAB_DISPLAY, TAB_AUDIO, TAB_CONTROLS, TAB_GAMEPLAY, TAB_ACCESS, TAB_CHEATS, TAB_COUNT };
 #define CAPTURE_MS 5000.0
 #define FADE_MS 120.0
 #define MAX_ROWS 32
@@ -28,41 +32,43 @@ typedef struct {
     char text[32];
 } Row;
 
-static const char *const page_names[P_COUNT] = {"pause", "save", "load", "settings", "remap", "legend"};
-static const char *const page_titles[P_COUNT] = {"Paused", "Save state", "Load state", "Settings", "Remap controls", "Controls"};
-static const char *const tab_names[TAB_COUNT] = {"Display", "Audio", "Controls", "Gameplay", "Access"};
+static const char *const page_names[P_COUNT] = {"pause", "save", "load", "settings", "remap", "legend", "title"};
+static const char *const page_titles[P_COUNT] = {"Paused", "Save state", "Load state", "Settings", "Remap controls", "Controls", ""};
+static const char *const tab_names[TAB_COUNT] = {"Display", "Audio", "Controls", "Gameplay", "Access", "Cheats"};
+/* The Cheats tab is there only once Gameplay, Cheats is Shown. */
+static int tab_count(void) { return fe.s.cheats_menu ? TAB_COUNT : TAB_CHEATS; }
 
 static const char *const off_on[] = {"Off", "On"};
 static const char *const window_modes[] = {"Windowed", "Fullscreen"};
-static const char *const scaling[] = {"Fit", "Integer"};
-static const char *const pixel_shape[] = {"Square", "4:3 TV"};
-static const char *const flicker[] = {"Original", "Reduced"};
 static const char *const label_sets[] = {"Auto", "Xbox", "PlayStation", "Switch"};
 static const char *const text_speeds[] = {"Normal", "Fast"};
 static const char *const ui_scales[] = {"Default", "Large"};
 static const char *const ff_modes[] = {"Hold", "Toggle"};
-static const char *const display_modes[] = {"Original 4:3", "Wide"};
-static const char *const safe_areas[] = {"16:9", "Full width"};
-static const char *const side_fills[] = {"Black", "Dither"};
 static const char *const ff_speeds[] = {"2x", "3x", "4x", "8x"};
+static const char *const font_styles[] = {"Original", "Clear", "Thin"};
+static const char *const hidden_shown[] = {"Hidden", "Shown"};
+static const char *const presets[] = {"Modern", "Classic", "Custom"};
+static const char *const aspects[] = {"4:3", "Widescreen", "Ultrawide"};
+static const char *const item_menus[] = {"Classic", "Modern"};
 
 typedef struct { int kind; const char *label, *key; const char *const *choices; int count; const char *help; int cmd; } SettingRow;
-static const SettingRow tabs[TAB_COUNT][10] = {
+static const SettingRow tabs[TAB_COUNT][16] = {
     [TAB_DISPLAY] = {
+        {R_CHOICE, "Preset", "preset", presets, 3, "Modern: all remaster features. Classic: original."},
+        {R_CHOICE, "Aspect ratio", "aspect", aspects, 3, "Ultrawide spreads the panels to the edges."},
         {R_CHOICE, "Window", "fullscreen", window_modes, 2, "Play in a window or fullscreen."},
-        {R_CHOICE, "Display mode", "display_mode", display_modes, 2, "Wide fills the sides and adds the Life and Tool panels."},
-        {R_CHOICE, "Scaling", "integer_scale", scaling, 2, "Integer keeps every pixel even."},
-        {R_CHOICE, "Pixel shape", "tv_aspect", pixel_shape, 2, "4:3 TV stretches like a CRT set."},
-        {R_CHOICE, "Sprite flicker", "steady_sprites", flicker, 2, "Reduced draws sprites the NES hid."},
-        {R_CHOICE, "Safe area", "safe_full", safe_areas, 2, "Wide: keep the panels within 16:9, or use the full width."},
-        {R_CHOICE, "Side fill", "side_fill", side_fills, 2, "Wide: black sides, or a dithered fade."},
-        {R_CHOICE, "Party panels", "party_panels", off_on, 2, "Wide: Life and Tool beside the playfield."},
+        {R_CHOICE, "VSync", "vsync", off_on, 2, "Even motion, in step with the display."},
+        {R_CHOICE, "Lighting", "lighting", off_on, 2, "Room moods, glow and soft shadows."},
+        {R_CHOICE, "CRT", "crt", off_on, 2, "A picture tube: scanlines, glow, a mask and a curve."},
+        {R_CHOICE, "Party panels", "party_panels", off_on, 2, "Life and Tool beside the playfield."},
+        {R_CHOICE, "Map panel", "map_panel", off_on, 2, "The current floor beside the playfield."},
         {R_CHOICE, "Tool icons", "tool_icons", off_on, 2, "Icons beside names in the game's windows."},
-        {R_CHOICE, "Map panel", "map_panel", off_on, 2, "Wide: the current floor beside the playfield."},
+        {R_CHOICE, "Item menu", "item_menu", item_menus, 2, "Modern: one inventory panel. Classic: the game's."},
     },
     [TAB_AUDIO] = {
         {R_SLIDER, "Volume", "volume", NULL, 11, "Game volume. A tone previews it."},
         {R_CHOICE, "Mute", "mute", off_on, 2, "Turn all game sound off."},
+        {R_CHOICE, "Music under effects", "layered_sound", off_on, 2, "Music plays on under sound effects."},
         {R_CHOICE, "Menu sounds", "ui_sounds", off_on, 2, "Blips when moving through menus."},
     },
     [TAB_CONTROLS] = {
@@ -74,18 +80,51 @@ static const SettingRow tabs[TAB_COUNT][10] = {
         {R_CHOICE, "Text speed", "fast_text", text_speeds, 2, "Fast prints each page at once."},
         {R_CHOICE, "Pause unfocused", "focus_pause", off_on, 2, "Open this menu on switching away."},
         {R_CHOICE, "Room hints", "room_hints", off_on, 2, "A tip when a room needs a light."},
+        {R_CHOICE, "Title menu", "title_menu", off_on, 2, "Continue, New game and more at the title."},
         {R_CHOICE, "Fast-forward", "ff_toggle", ff_modes, 2, "Hold the button, or press to toggle."},
         {R_CHOICE, "Forward speed", "ff_speed", ff_speeds, 4, "How fast fast-forward runs."},
+        {R_CHOICE, "Cheats", "cheats_menu", hidden_shown, 2, "Shown adds a Cheats tab. Saves note cheat use."},
     },
     [TAB_ACCESS] = {
         {R_CHOICE, "Button prompts", "prompts", off_on, 2, "Show which button to press."},
         {R_CHOICE, "Control hints", "control_hints", off_on, 2, "Wide: shortcut buttons beside the playfield."},
         {R_CHOICE, "UI scale", "ui_large", ui_scales, 2, "Larger menu text and prompts."},
+        {R_CHOICE, "Font", "font", font_styles, 3, "Letters in the game's text and these menus."},
+    },
+    [TAB_CHEATS] = {
+        {R_CHOICE, "Infinite HP", "cheat_hp", off_on, 2, "Life stays full. The fallen stay fallen."},
+        {R_CHOICE, "No random battles", "cheat_battles", off_on, 2, "No random encounters. Set battles still happen."},
+        {R_CHOICE, "One-hit wins", "cheat_onehit", off_on, 2, "Any hit defeats the enemy."},
+        {R_CHOICE, "Full Pray", "cheat_pray", off_on, 2, "Praying never uses up points."},
+        {R_CHOICE, "Teleport", "cheat_room", NULL, 0x60, "Left and Right choose a room, Confirm goes there.", CMD_WARP},
+        {R_CHOICE, "Give item", "cheat_item", NULL, 0x48, "Left and Right choose, Confirm gives it to the leader.", CMD_GIVE},
+        {R_ACTION, "Unlock all doors", NULL, NULL, 0, "Opens every locked door in the house.", CMD_UNLOCK},
     },
 };
 
+/* A choice row's value as text: its list, or an item name for Give item. */
+/* Preset and Aspect ratio are not stored: they stand for several settings. */
+static int virtual_value(const char *key) {
+    if (!strcmp(key, "preset")) return fe_settings_preset_of(&fe.s);
+    if (!strcmp(key, "aspect")) return fe.s.display_mode ? (fe.s.safe_full ? 2 : 1) : 0;
+    return -1;
+}
+
+static const char *choice_text(const char *const *choices, const char *key, char *buf, size_t len) {
+    int vv = virtual_value(key), v = vv >= 0 ? vv : *fe_setting_ptr(&fe.s, key);
+    if (choices) return choices[v];
+    if (!strcmp(key, "cheat_room")) {
+        const char *area = fe_map_room_area(v);
+        snprintf(buf, len, "%s %02X", area[0] ? area : "Room", v);
+        return buf;
+    }
+    fe_item_name(v, buf, len);
+    if (!buf[0]) snprintf(buf, len, "#%02X", v);
+    return buf;
+}
+
 static struct {
-    int open, page, tab, modal;
+    int open, page, tab, modal, title;
     int focus[P_COUNT], scroll[P_COUNT], tab_focus[TAB_COUNT], tab_scroll[TAB_COUNT];
     int ask, ask_arg, ask_choice;
     char ask_text[64];
@@ -98,6 +137,7 @@ static int quit_to_launcher(void) { return fe.launcher_known; }
 
 static int build_rows(Row *rows) {
     int n = 0;
+    if (m.tab >= tab_count()) m.tab = TAB_GAMEPLAY;   /* Cheats was hidden while open */
     memset(rows, 0, sizeof(Row) * MAX_ROWS);
     switch (m.page) {
     case P_PAUSE: {
@@ -107,6 +147,7 @@ static int build_rows(Row *rows) {
             {R_SUB, CMD_LOAD, "Load state", "Continue from a saved state."},
             {R_SUB, CMD_SETTINGS, "Settings", "Display, audio, controls, more."},
             {R_SUB, CMD_LEGEND, "Controls", "See every key and button."},
+            {R_ACTION, CMD_RESET, "Reset", "Back to the title. Battery save kept."},
             {R_ACTION, CMD_QUIT, NULL, NULL},
         };
         for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
@@ -116,6 +157,25 @@ static int build_rows(Row *rows) {
         }
         rows[n - 1].label = quit_to_launcher() ? "Quit to launcher" : "Quit game";
         rows[n - 1].help = "Close the game. Battery save kept.";
+        break;
+    }
+    case P_TITLE: {
+        static const struct { int kind, cmd; const char *label, *help; } items[] = {
+            {R_ACTION, CMD_CONTINUE, "Continue", NULL},
+            {R_ACTION, CMD_NEW_GAME, "New game", "Start from the beginning."},
+            {R_SUB, CMD_LOAD, "Load state", "Continue from a saved state."},
+            {R_SUB, CMD_SETTINGS, "Options", "Display, audio, controls, more."},
+            {R_ACTION, CMD_QUIT, NULL, "Close the game."},
+        };
+        for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
+            if (items[i].cmd == CMD_CONTINUE && !fe_title_can_continue()) continue;
+            if (items[i].cmd == CMD_LOAD && fe_title_newest_slot() < 0) continue;   /* no save states yet */
+            Row *r = &rows[n++];
+            r->kind = items[i].kind; r->id = items[i].cmd; r->enabled = 1;
+            r->label = items[i].label; r->help = items[i].help;
+            if (items[i].cmd == CMD_CONTINUE) r->help = fe_title_game_save() ? "Continue the game's save." : "Load the newest save state.";
+            if (items[i].cmd == CMD_QUIT) r->label = quit_to_launcher() ? "Quit to launcher" : "Quit game";
+        }
         break;
     }
     case P_SAVE: case P_LOAD:
@@ -133,7 +193,7 @@ static int build_rows(Row *rows) {
         }
         break;
     case P_SETTINGS:
-        for (int i = 0; i < 10 && tabs[m.tab][i].label; i++) {
+        for (int i = 0; i < (int)(sizeof(tabs[0]) / sizeof(tabs[0][0])) && tabs[m.tab][i].label; i++) {
             const SettingRow *t = &tabs[m.tab][i];
             Row *r = &rows[n++];
             r->kind = t->kind; r->label = t->label; r->key = t->key; r->choices = t->choices;
@@ -175,10 +235,18 @@ static void go(int page) {
 
 void fe_menu_show(double now_ms) {
     memset(&m.modal, 0, sizeof(m.modal));
-    m.open = 1; m.modal = M_NONE; m.now = now_ms; m.opened_at = now_ms; m.blink_from = now_ms;
+    m.open = 1; m.modal = M_NONE; m.now = now_ms; m.opened_at = now_ms; m.blink_from = now_ms; m.title = 0;
     m.page = P_PAUSE; m.focus[P_PAUSE] = 0;
 }
-void fe_menu_hide(void) { m.open = 0; m.modal = M_NONE; }
+/* The title menu opens on Continue when there is something to continue. */
+void fe_menu_show_title(double now_ms) {
+    fe_menu_show(now_ms);
+    m.title = 1;
+    m.page = P_TITLE;
+    m.focus[P_TITLE] = 0;
+}
+int  fe_menu_title(void) { return m.open && m.title; }
+void fe_menu_hide(void) { m.open = 0; m.modal = M_NONE; m.title = 0; }
 int  fe_menu_visible(void) { return m.open; }
 int  fe_menu_capturing(void) { return m.open && m.modal == M_CAPTURE; }
 
@@ -189,11 +257,43 @@ static void ask(int what, int arg, const char *text, const char *yes) {
 }
 
 static void change_setting(const Row *r, int delta) {
+    if (!strcmp(r->key, "preset")) {
+        /* Modern and Classic; from Custom, Right is Modern and Left Classic. */
+        int now = fe_settings_preset_of(&fe.s);
+        fe_settings_preset(&fe.s, now == FE_PRESET_CUSTOM ? (delta > 0 ? FE_PRESET_MODERN : FE_PRESET_CLASSIC) : !now);
+        fe_settings_changed();
+        return;
+    }
+    if (!strcmp(r->key, "aspect")) {
+        int next = (virtual_value("aspect") + delta + 3) % 3;
+        fe.s.display_mode = next > 0;
+        fe.s.safe_full = next == 2;
+        fe_settings_changed();
+        return;
+    }
     int *v = fe_setting_ptr(&fe.s, r->key);
     if (!v) return;
     if (r->kind == R_SLIDER) {
         int next = *v + delta;
         if (next < 0 || next > r->count - 1) return;
+        *v = next;
+    } else if (!strcmp(r->key, "cheat_room")) {
+        /* Teleport: the next real room with an open door to land at (the door
+         * table's placeholders, and $36, are skipped). */
+        int next = *v;
+        for (int i = 0; i < r->count; i++) {
+            next = (next + delta + r->count) % r->count;
+            if (fe_map_room_real(next) && fe_map_warp_door(next) >= 0) break;
+        }
+        *v = next;
+    } else if (!r->choices) {
+        /* Give item: the next ID with a name in the ROM's dictionary. */
+        char name[24];
+        int next = *v;
+        for (int i = 0; i < r->count; i++) {
+            next = (next + delta + r->count) % r->count;
+            if (next && fe_item_name(next, name, sizeof(name))[0]) break;
+        }
         *v = next;
     } else *v = (*v + delta + r->count) % r->count;
     if (strcmp(r->key, "volume")) fe_ui_sound(UI_CHANGE);   /* volume plays its own preview */
@@ -265,7 +365,21 @@ static void run(const Row *r) {
             ask(ASK_QUIT, 0, quit_to_launcher() ? "Quit to the launcher?" : "Quit the game?", "Quit");
             return;
         case CMD_RESET_ALL: ask(ASK_RESET_ALL, 0, "Reset every control?", "Reset"); return;
+        case CMD_UNLOCK: fe_cheat_unlock(); return;
+        case CMD_RESET: ask(ASK_RESET, 0, "Reset to the title?", "Reset"); return;
+        case CMD_CONTINUE:
+            if (fe_title_continue(message, sizeof(message))) fe_menu_hide();
+            if (message[0]) fe_notice(message);
+            return;
+        case CMD_NEW_GAME:
+            if (fe_title_game_save()) ask(ASK_NEW_GAME, 0, "Replace the game's save?", "New game");
+            else { fe_title_new_game(); fe_menu_hide(); }
+            return;
         }
+        return;
+    case R_CHOICE:
+        if (r->id == CMD_GIVE) fe_cheat_give();
+        if (r->id == CMD_WARP) fe_cheat_warp();
         return;
     case R_SLOT:
         if (m.page == P_SAVE) {
@@ -308,6 +422,14 @@ static void answer(int yes) {
         break;
     case ASK_SWAP:
         if (assign(m.capture_action, m.swap_pad, m.swap_code)) fe_notice("Bindings swapped.");
+        break;
+    case ASK_NEW_GAME:
+        fe_title_new_game();
+        fe_menu_hide();
+        break;
+    case ASK_RESET:
+        if (fe_reset(message, sizeof(message))) fe_close_menu();
+        else fe_notice(message);
         break;
     }
 }
@@ -364,7 +486,7 @@ void fe_menu_nav(int nav) {
         if (focusable(r) && (r->kind == R_CHOICE || r->kind == R_SLIDER)) change_setting(r, nav == NAV_LEFT ? -1 : 1);
         break;
     case NAV_TAB_PREV: case NAV_TAB_NEXT:
-        if (m.page == P_SETTINGS) { m.tab = (m.tab + (nav == NAV_TAB_PREV ? TAB_COUNT - 1 : 1)) % TAB_COUNT; fe_ui_sound(UI_TAB); }
+        if (m.page == P_SETTINGS) { m.tab = (m.tab + (nav == NAV_TAB_PREV ? tab_count() - 1 : 1)) % tab_count(); fe_ui_sound(UI_TAB); }
         break;
     case NAV_CONFIRM:
         if (focusable(r)) run(r);
@@ -379,12 +501,11 @@ void fe_menu_nav(int nav) {
                 }
         }
         break;
-    case NAV_BACK:
-        if (m.page == P_PAUSE) fe_close_menu();
+    case NAV_BACK: case NAV_CLOSE:
+        /* The title menu stays: it is the title. Its pages go back to it. */
+        if (m.title) { if (m.page != P_TITLE) { fe_ui_sound(UI_BACK); go(m.page == P_REMAP && nav == NAV_BACK ? P_SETTINGS : P_TITLE); } }
+        else if (nav == NAV_CLOSE || m.page == P_PAUSE) fe_close_menu();
         else { fe_ui_sound(UI_BACK); go(m.page == P_REMAP ? P_SETTINGS : P_PAUSE); }
-        break;
-    case NAV_CLOSE:
-        fe_close_menu();
         break;
     }
 }
@@ -462,7 +583,7 @@ static int value_width(const Row *r) {
     int pad;
     (void)pad;
     switch (r->kind) {
-    case R_CHOICE: return 8 + 4 + fe_text_width(r->choices[*fe_setting_ptr(&fe.s, r->key)]) + 4 + 8;
+    case R_CHOICE: { char buf[24]; return 8 + 4 + fe_text_width(choice_text(r->choices, r->key, buf, sizeof(buf))) + 4 + 8; }
     case R_SLIDER: return 8 + 4 + 10 * 7 + 4 + 8;
     default: return 0;
     }
@@ -473,7 +594,8 @@ static void draw_value(FeCanvas *c, const Row *r, int right, int y, int focused)
     int x = right - value_width(r);
     switch (r->kind) {
     case R_CHOICE: {
-        const char *v = r->choices[*fe_setting_ptr(&fe.s, r->key)];
+        char buf[24];
+        const char *v = choice_text(r->choices, r->key, buf, sizeof(buf));
         fe_glyph(c, x, y, G_LEFT, dim);
         fe_text(c, x + 12, y, v, white);
         fe_glyph(c, right - 8, y, G_RIGHT, dim);
@@ -509,7 +631,7 @@ static void draw_value(FeCanvas *c, const Row *r, int right, int y, int focused)
     case R_SLOT: {
         const FeSlotInfo *info = fe_slot_info(r->id);
         const char *t = info->used ? info->date : "Empty";
-        fe_text(c, right - fe_text_width(t), y, t, info->used ? white : fe_color(C_GRAY));
+        fe_text(c, right - fe_text_width(t), y, t, info->used ? (info->cheats ? fe_color(C_ACCENT) : white) : fe_color(C_GRAY));
         break;
     }
     }
@@ -548,10 +670,10 @@ static void draw_tabs(FeCanvas *c, const Panel *p) {
     fe_input_glyph(c, p->inner_x + p->inner_w - 4 - rw, y - 2, pad, right, fam);
     int x0 = p->inner_x + 4 + lw + 8, x1 = p->inner_x + p->inner_w - 4 - rw - 8;
     int total = 0;
-    for (int t = 0; t < TAB_COUNT; t++) total += fe_text_width(tab_names[t]) + (t ? 8 : 0);
+    for (int t = 0; t < tab_count(); t++) total += fe_text_width(tab_names[t]) + (t ? 8 : 0);
     if (total <= x1 - x0) {
         int x = x0 + (x1 - x0 - total) / 2;
-        for (int t = 0; t < TAB_COUNT; t++) {
+        for (int t = 0; t < tab_count(); t++) {
             int w = fe_text_width(tab_names[t]);
             fe_text(c, x, y, tab_names[t], fe_color(t == m.tab ? C_WHITE : C_GRAY));
             if (t == m.tab) fe_fill(c, x, y + 9, w, 2, fe_color(C_FOCUS));
@@ -617,9 +739,58 @@ static void draw_modal(FeCanvas *c, const Panel *p) {
     }
 }
 
+/* The game picture in canvas pixels (fe_overlay sets it before drawing). */
+static int game_rect[4] = {0, 0, 256, 240};
+void fe_menu_game_rect(int x, int y, int w, int h) { game_rect[0] = x; game_rect[1] = y; game_rect[2] = w; game_rect[3] = h; }
+
+/* The title menu: a compact window under the game's logo (it ends on line
+ * 145 of the title picture), over PRESS START and the copyright lines, with
+ * no dimming. Rows are 12 pixels, so five fit above the button hints. */
+#define TITLE_LOGO_END 146
+static void draw_title(FeCanvas *c, const Row *rows, int n, double now_ms) {
+    uint32_t white = fe_color(C_WHITE);
+    int *f = focus_ptr(), w = 0;
+    for (int i = 0; i < n; i++) { int tw = fe_text_width(rows[i].label); if (tw > w) w = tw; }
+    w = (w + 12 + 32 + 7) & ~7;
+    int h = 16 + 12 * n;
+    int x = game_rect[0] + (game_rect[2] - w) / 2, y = game_rect[1] + game_rect[3] * TITLE_LOGO_END / 240;
+    if (y + h > c->h - 20) y = c->h - 20 - h;
+    if (y < 4) y = 4;
+    if (x < 4) x = 4;
+    fe_window(c, x, y, w, h);
+    int blink_on = ((int)((now_ms - m.blink_from) / 267.0) & 1) == 0;
+    for (int i = 0; i < n; i++) {
+        int ry = y + 8 + 12 * i, focused = i == *f && m.modal == M_NONE;
+        if (i == *f) fe_fill(c, x + 8, ry, w - 16, 12, fe_color(focused ? C_FOCUS : C_GRAY));
+        if (focused && blink_on) fe_tile(c, x + 10, ry + 2, 0xfe, white);
+        fe_text(c, x + 22, ry + 2, rows[i].label, white);
+    }
+    /* A notice (Continue found nothing) sits above the window. */
+    const char *notice = fe_active_notice();
+    if (notice) {
+        int tw = fe_text_width(notice), nx = (c->w - tw) / 2, ny = y - 14 < 2 ? 2 : y - 14;
+        fe_fill(c, nx - 4, ny - 2, tw + 8, 12, fe_color(C_BLACK));
+        fe_text(c, nx, ny, notice, white);
+    }
+    Panel p = {x, y, w, h, y + 8, n, x + 8, w - 16};
+    draw_modal(c, &p);
+    Hint hints[2];
+    int count = 0;
+    hints[count++] = (Hint){NAV_CONFIRM, -1, "Select"};
+    if (m.modal == M_CONFIRM) hints[count++] = (Hint){NAV_BACK, -1, "Cancel"};
+    fe_hint_bar(c, hints, count);
+}
+
 void fe_menu_draw(FeCanvas *c, double now_ms) {
     if (!m.open) return;
     m.now = now_ms;
+    if (m.page == P_TITLE) {
+        Row rows[MAX_ROWS];
+        int n = build_rows(rows);
+        clamp_focus(rows, n);
+        draw_title(c, rows, n, now_ms);
+        return;
+    }
     double t = (now_ms - m.opened_at) / FADE_MS;
     if (t > 1 || t < 0) t = 1;
     fe_blend(c, 0, 0, c->w, c->h, (uint32_t)(0x99 * t) << 24);
@@ -672,7 +843,7 @@ void fe_menu_draw(FeCanvas *c, double now_ms) {
     if (notice) { snprintf(help, sizeof(help), "%s", notice); help_color = fe_color(C_WHITE); }
     else if (r->kind == R_SLOT) {
         const FeSlotInfo *info = fe_slot_info(r->id);
-        if (info->used) snprintf(help, sizeof(help), "%s, room %d", info->actor, info->room);
+        if (info->used) snprintf(help, sizeof(help), "%s, room %d%s", info->actor, info->room, info->cheats ? ", cheats used" : "");
         else snprintf(help, sizeof(help), "Saves the game as it was paused.");
     } else if (r->help) snprintf(help, sizeof(help), "%s", r->help);
     int per_line = (p.inner_w - 8) / 8, len = (int)strlen(help);
@@ -728,4 +899,4 @@ const char *fe_menu_focus_label(void) {
     clamp_focus(rows, n);
     return rows[*focus_ptr()].label;
 }
-int fe_menu_tab(void) { return m.tab; }
+int  fe_menu_tab(void) { if (m.tab >= tab_count()) m.tab = TAB_GAMEPLAY; return m.tab; }

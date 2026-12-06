@@ -10,6 +10,7 @@
  * Runs without a window. The fixture holds SHA-256 hashes only. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include "cartridge.h"
 #include "machine.h"
@@ -196,6 +197,12 @@ static int prompt_matches(int is_pad, int code, int family) {
     return 1;
 }
 
+static int pace(FePacing *p, double dt) {   /* one pass of the window's loop, presenting */
+    int n = fe_pacing_frames(p, dt);
+    fe_pacing_presented(p, dt);
+    return n;
+}
+
 int main(int argc, char **argv) {
     sh_utf8_argv(&argc, &argv);
     const char *miss_path = NULL;
@@ -223,6 +230,133 @@ int main(int argc, char **argv) {
     if (fixture_path && !update_fixture) { size_t n; fixture_in = (char *)read_file(fixture_path, &n); if (fixture_in) fixture_in = realloc(fixture_in, n + 1), fixture_in[n] = 0; }
     CHECK(!fixture_path || update_fixture || fixture_in, "cannot read %s", fixture_path);
     if (!sh_data_dir(data, data_dir, sizeof(data_dir), error, sizeof(error))) { fprintf(stderr, "%s\n", error); return 1; }
+
+    /* ---- Units: display filters (filter.c) ---- */
+    {
+        enum { W = 16, H = 12 };
+        static uint32_t src[W * H], white[W * H], black[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                src[y * W + x] = x + y < 12 ? 0xff102030u : 0xffe0c080u;   /* a staircase edge */
+                white[y * W + x] = 0xffffffffu;
+                black[y * W + x] = 0xff000000u;
+            }
+        CHECK(fe_filter(FE_FILTER_SHARP, src, W, H, 1) == src && fe_filter_scale(FE_FILTER_SHARP, 256, 960) == 1
+              && !fe_filter_linear(FE_FILTER_SHARP) && fe_filter_linear(FE_FILTER_CRT), "CRT off uses the picture itself, drawn nearest");
+        fe.s.crt = 0;
+        CHECK(fe_filter_mode() == FE_FILTER_SHARP, "the CRT setting is off by default");
+        fe.s.crt = 1;
+        CHECK(fe_filter_mode() == FE_FILTER_CRT, "the CRT setting turns the filter on");
+        fe.s.crt = 0;
+        int k = fe_filter_scale(FE_FILTER_CRT, 256, 960);
+        CHECK(k == 4 && fe_filter_scale(FE_FILTER_CRT, 256, 240) == 3 && (long)fe_filter_scale(FE_FILTER_CRT, 1200, 2160) * 1200 * 240
+              * fe_filter_scale(FE_FILTER_CRT, 1200, 2160) <= 4500000L, "CRT scales by the window, within its pixel budget");
+        const uint32_t *b = fe_filter(FE_FILTER_CRT, black, W, H, 4);
+        int dark = b != NULL;
+        for (int i = 0; dark && i < W * 4 * H * 4; i++) dark &= (b[i] & 0xffffff) == 0;
+        CHECK(dark, "CRT keeps black black");
+        const uint32_t *wt = fe_filter(FE_FILTER_CRT, white, W, H, 4);
+        /* Green, in the middle of the picture: a line's centre row against
+         * the row between two lines, on a green stripe of the mask. */
+        int gx = 9 * 4 + (1 - (9 * 4) % 3 + 3) % 3, mid = 6 * 4;
+        unsigned centre = wt ? (wt[(mid + 1) * W * 4 + gx] >> 8 & 255) : 0, edge = wt ? (wt[mid * W * 4 + gx] >> 8 & 255) : 0;
+        static uint32_t grey[W * H];
+        for (int i = 0; i < W * H; i++) grey[i] = 0xff404040u;
+        const uint32_t *g = fe_filter(FE_FILTER_CRT, grey, W, H, 4);
+        unsigned g_centre = g ? (g[(mid + 1) * W * 4 + gx] >> 8 & 255) : 0, g_edge = g ? (g[mid * W * 4 + gx] >> 8 & 255) : 0;
+        unsigned off = wt ? (wt[(mid + 1) * W * 4 + gx + 1] >> 8 & 255) : 0;
+        CHECK(centre >= 200 && g_edge * 10 < g_centre * 8 && edge * 10 >= centre * 6 && off * 10 < centre * 8,
+              "CRT: dark lines thin between lines (%u of %u), white lines stay wide (%u of %u), the mask dims other stripes (%u)", g_edge, g_centre, edge, centre, off);
+        const uint32_t *corner = fe_filter(FE_FILTER_CRT, white, W, H, 4);
+        CHECK(corner && (corner[0] & 0xffffff) == 0, "CRT rounds the corners");
+    }
+
+    /* ---- Units: frame pacing with VSync (pacing.c) ---- */
+    {
+        FePacing p;
+        int total = 0, most = 0, ok = 1;
+        fe_pacing_init(&p, 60);
+        for (int i = 0; i < 600; i++) { int n = pace(&p, 1 / 60.0); ok &= n == 1; }
+        CHECK(p.mode == FE_PACE_LOCKSTEP && ok, "60 Hz: one frame every refresh");
+        fe_pacing_init(&p, 59.94);
+        CHECK(p.mode == FE_PACE_LOCKSTEP && p.every == 1 && fabs(fe_pacing_audio_ratio(&p, 0.05, 0.05) - 60.0988 / 59.94) < 1e-9,
+              "59.94 Hz: lockstep, audio stretched by %.5f", fe_pacing_audio_ratio(&p, 0.05, 0.05));
+        fe_pacing_init(&p, 120);
+        ok = 1;
+        for (int i = 0; i < 600; i++) { int n = pace(&p, 1 / 120.0); ok &= n == (i & 1); total += n; }
+        CHECK(p.every == 2 && ok && total == 300, "120 Hz: a frame every second refresh");
+        double rates[] = {144, 75, 165};
+        for (int r = 0; r < 3; r++) {
+            fe_pacing_init(&p, rates[r]);
+            total = most = 0;
+            for (int i = 0; i < (int)rates[r] * 10; i++) { int n = pace(&p, 1 / rates[r]); total += n; if (n > most) most = n; }
+            CHECK(p.mode == FE_PACE_TIMER && total >= 600 && total <= 601 && most == 1,
+                  "%.0f Hz: %d frames in 10 s, never two in one refresh", rates[r], total);
+        }
+        /* A 144 Hz display that misses some refreshes: the game speed holds. */
+        fe_pacing_init(&p, 144);
+        total = 0;
+        double clock = 0;
+        for (int i = 0; clock < 60; i++) { double dt = (i % 7 == 3 ? 2 : 1) / 144.0; clock += dt; total += pace(&p, dt); }
+        CHECK(abs(total - 3606) <= 2, "144 Hz with missed refreshes: %d frames in 60 s", total);
+        /* A display that says 60 Hz and refreshes at 144, with the window's
+         * own rule: present every pass in lockstep, otherwise after a frame. */
+        fe_pacing_init(&p, 60);
+        total = 0;
+        int later = 0;
+        double since = 0;
+        for (int i = 0; i < 2160; i++) {
+            int n = fe_pacing_frames(&p, 1 / 144.0);
+            since += 1 / 144.0;
+            if (n || p.mode == FE_PACE_LOCKSTEP) { fe_pacing_presented(&p, since); since = 0; }
+            if (i < 1440) total += n; else later += n;
+        }
+        CHECK(p.mode == FE_PACE_TIMER && total < 630 && later >= 300 && later <= 301,
+              "a misreported 144 Hz display paces by time: %d frames in the first 10 s, %d in the next 5", total, later);
+        /* VSync ignored by the driver: presents every millisecond. */
+        fe_pacing_init(&p, 60);
+        total = most = 0;
+        for (int i = 0; i < 10000; i++) { int n = pace(&p, 0.001); total += n; if (n > most) most = n; }
+        CHECK(p.mode == FE_PACE_TIMER && total >= 600 && total <= 640, "without VSync, time paces frames: %d in 10 s", total);
+        fe_pacing_init(&p, 60);
+        ok = 1;
+        for (int i = 0; i < 600; i++) ok &= pace(&p, i % 25 == 20 ? 0.05 : 1 / 60.0) == 1;
+        CHECK(p.mode == FE_PACE_LOCKSTEP && ok, "lockstep again when the host starts over, and hitches do not end it");
+        CHECK(pace(&p, 0.5) <= 1, "a stall is not caught up (lockstep)");
+        fe_pacing_init(&p, 144);
+        CHECK(pace(&p, 0.5) <= 3 && pace(&p, 1 / 144.0) <= 1, "a stall is not caught up (144 Hz)");
+        fe_pacing_init(&p, 0);
+        CHECK(p.mode == FE_PACE_TIMER && pace(&p, 0.5) <= 3, "a stall is not caught up (no refresh rate)");
+
+        static int16_t in[1600], out[4096];
+        for (int i = 0; i < 1600; i++) in[i] = (int16_t)(i * 37 % 20000 - 10000);
+        FeResampler rs = {0};
+        size_t a1 = fe_resample(&rs, in, 800, 1.0, out, 4096), a2 = fe_resample(&rs, in + 800, 800, 1.0, out + a1, 4096 - a1);
+        CHECK(a1 == 800 && a2 == 800 && !memcmp(in, out, sizeof(in)), "the resampler at 1:1 gives its input back");
+        memset(&rs, 0, sizeof(rs));
+        size_t made = 0;
+        for (int i = 0; i < 60; i++) made += fe_resample(&rs, in, 799, 60.0988 / 59.94, out, 4096);
+        CHECK(fabs(made - 799 * 60 * 60.0988 / 59.94) <= 1.5, "the resampler stretches by its ratio: %zu samples", made);
+
+        /* The audio queue over a minute of play: the display reports 60 Hz
+         * and refreshes at 59.94; the device plays 48 kHz. */
+        fe_pacing_init(&p, 60);
+        memset(&rs, 0, sizeof(rs));
+        double queue = 2400, lo = 1e9, hi = 0, owed = 0;
+        const double target = 2400;
+        for (int i = 0; i < 59.94 * 60; i++) {
+            int n = fe_pacing_frames(&p, 1 / 59.94);
+            for (int k = 0; k < n; k++) {
+                owed += 48000 / 60.0988;
+                int count = (int)owed;
+                owed -= count;
+                queue += fe_resample(&rs, in, count, fe_pacing_audio_ratio(&p, queue / 48000, target / 48000), out, 4096);
+            }
+            queue -= 48000 / 59.94;
+            if (i > 60) { if (queue < lo) lo = queue; if (queue > hi) hi = queue; }
+        }
+        CHECK(lo >= target / 2 && hi <= target * 2, "the audio queue holds between %.0f and %.0f samples (target %.0f)", lo, hi, target);
+    }
 
     /* ---- Units: bindings and settings files ---- */
     FeSettings a, b;
@@ -294,8 +428,76 @@ int main(int argc, char **argv) {
         sh_machine_save(&title, &title_len, error, sizeof(error));
         fe_pad_button(FE_PAD_A, 1); host(13); fe_pad_button(FE_PAD_A, 0); host(60);
         CHECK(sh_machine_ram()[0x51] >= 2, "A starts the game from the title (mode %d)", sh_machine_ram()[0x51]);
+
+        /* The title menu (owner request, December 6, 2026): over the waiting
+         * title, which keeps running; the game gets no input behind it. */
         sh_machine_restore(title, title_len, error, sizeof(error));
+        host(2);
+        CHECK(fe_menu_title() && !strcmp(page(), "title") && fe_running(), "the title menu opens over the running title");
+        const char *first = fe_title_newest_slot() >= 0 ? "Continue" : "New game";
+        CHECK(!strcmp(label(), first), "it opens on %s, got %s", first, label());
+        fe_pad_button(FE_PAD_START, 1); host(20); fe_pad_button(FE_PAD_START, 0); host(20);
+        CHECK(fe_menu_title() && sh_machine_ram()[0x51] == 1 && sh_machine_ram()[0x52] == 1, "the game waits behind it (Start held)");
+        pad(FE_PAD_B);
+        CHECK(fe_menu_title(), "Back keeps the title menu");
+        CHECK(down_to("Options", 6), "reach Options");
+        pad(FE_PAD_A);
+        CHECK(!strcmp(page(), "settings") && fe_running(), "Options opens Settings; the title keeps running");
+        pad(FE_PAD_B);
+        CHECK(!strcmp(page(), "title"), "Back returns to the title menu");
+        CHECK(down_to("New game", 6), "reach New game");
+        pad(FE_PAD_A);
+        CHECK(!fe_menu_open() && !fe_title_game_save(), "New game with no game save starts at once");
+        host(60);
+        CHECK(sh_machine_ram()[0x50] == 0 && sh_machine_ram()[0x51] >= 2, "New game: the game's own start (mode %d)", sh_machine_ram()[0x51]);
+
+        /* A game save as the game's Save command writes it ($DA9A): the flag
+         * $617B, the save area $7100-$7FFF with the signature from the ROM
+         * ($05:AB44) and the sum of $7100-$7FFD in $7FFE/$7FFF. */
+        sh_machine_restore(title, title_len, error, sizeof(error));
+        uint8_t bat[8192];
+        sh_machine_battery(bat);
+        bat[0x17b] = 1;
+        for (int a = 0x100; a < 0x1000; a++) bat[0x1000 + a] = bat[a];
+        for (int i = 0; i < 3; i++) bat[0x1ffb + i] = cart.image[16 + 5 * 0x4000 + 0x2b44 + i];
+        unsigned sum = 0;
+        for (int a = 0x1100; a < 0x1ffe; a++) sum += bat[a];
+        bat[0x1ffe] = (uint8_t)sum; bat[0x1fff] = (uint8_t)(sum >> 8);
+        for (int a = 0; a < 8192; a++) sh_machine_poke(0x6000 + a, bat[a]);
+        uint8_t *saved; size_t saved_len;
+        sh_machine_save(&saved, &saved_len, error, sizeof(error));
+        host(2);
+        CHECK(fe_menu_title() && fe_title_game_save() && !strcmp(label(), "Continue"), "with a game save the menu opens on Continue");
+        tick(1000);
+        capture_set("title");
+        pad(FE_PAD_A);
+        host(90);
+        CHECK(!fe_menu_open() && sh_machine_ram()[0x50] == 1, "Continue: the game continues its save ($50=%d)", sh_machine_ram()[0x50]);
+
+        sh_machine_restore(saved, saved_len, error, sizeof(error));
+        host(2);
+        CHECK(down_to("New game", 6), "reach New game");
+        pad(FE_PAD_A);
+        CHECK(fe_menu_focus() == 100, "New game over a save asks first, focus on Cancel");
+        pad(FE_PAD_B);
+        CHECK(fe_menu_title() && fe_title_game_save(), "Cancel keeps the save");
+        pad(FE_PAD_A); pad(FE_PAD_RIGHT); pad(FE_PAD_A);
+        CHECK(!fe_menu_open(), "New game confirmed");
+        host(200);
+        sh_machine_battery(bat);
+        CHECK(sh_machine_ram()[0x50] == 0 && sh_machine_ram()[0x51] >= 2 && !bat[0x17b] && !bat[0x117b],
+              "New game: the game's name entry, its save replaced (mode %d)", sh_machine_ram()[0x51]);
+
+        /* Off: the plain title, where Confirm starts the game. */
+        sh_machine_restore(title, title_len, error, sizeof(error));
+        fe.s.title_menu = 0;
+        host(5);
+        CHECK(!fe_menu_open(), "Title menu off: the plain title");
+        fe.s.title_menu = 1;
+        sh_machine_restore(title, title_len, error, sizeof(error));
+        free(saved);
         free(title);
+        fe_menu_hide();
     }
     for (unsigned fr = 356; fr <= 6590; fr++) sh_machine_frame(opening(fr));
     uint8_t *foyer;
@@ -310,8 +512,8 @@ int main(int argc, char **argv) {
     pad(FE_PAD_START);
     CHECK(fe_menu_open() && !strcmp(page(), "pause") && !strcmp(label(), "Resume"), "Start opens the pause list on Resume");
     CHECK(host(120) == 0 && hash() == h0, "no frame runs while the menu is open");
-    static const char *const pause_rows[] = {"Resume", "Save state", "Load state", "Settings", "Controls", "Quit to launcher"};
-    for (int i = 0; i < 6; i++) { CHECK(!strcmp(label(), pause_rows[i]), "pause row %d is %s, got %s", i, pause_rows[i], label()); pad(FE_PAD_DOWN); }
+    static const char *const pause_rows[] = {"Resume", "Save state", "Load state", "Settings", "Controls", "Reset", "Quit to launcher"};
+    for (int i = 0; i < 7; i++) { CHECK(!strcmp(label(), pause_rows[i]), "pause row %d is %s, got %s", i, pause_rows[i], label()); pad(FE_PAD_DOWN); }
     CHECK(!strcmp(label(), "Resume"), "focus wraps to Resume");
     pad(FE_PAD_UP);
     CHECK(!strcmp(label(), "Quit to launcher"), "focus wraps upward");
@@ -323,12 +525,13 @@ int main(int argc, char **argv) {
     pad(FE_PAD_A);
     CHECK(!strcmp(page(), "settings") && fe_menu_tab() == 0, "Settings opens on Display");
     static const struct { int tab; const char *label, *key; int count; } rows[] = {
-        {0, "Window", "fullscreen", 2}, {0, "Display mode", "display_mode", 2}, {0, "Scaling", "integer_scale", 2},
-        {0, "Pixel shape", "tv_aspect", 2}, {0, "Sprite flicker", "steady_sprites", 2}, {0, "Safe area", "safe_full", 2},
-        {0, "Side fill", "side_fill", 2}, {0, "Party panels", "party_panels", 2}, {0, "Tool icons", "tool_icons", 2}, {1, "Volume", "volume", 11}, {1, "Mute", "mute", 2}, {1, "Menu sounds", "ui_sounds", 2},
+        {0, "Preset", "preset", 2}, {0, "Aspect ratio", "aspect", 3}, {0, "Window", "fullscreen", 2}, {0, "VSync", "vsync", 2},
+        {0, "Lighting", "lighting", 2}, {0, "CRT", "crt", 2}, {0, "Party panels", "party_panels", 2}, {0, "Map panel", "map_panel", 2},
+        {0, "Tool icons", "tool_icons", 2},
+        {1, "Volume", "volume", 11}, {1, "Mute", "mute", 2}, {1, "Music under effects", "layered_sound", 2}, {1, "Menu sounds", "ui_sounds", 2},
         {2, "Button labels", "labels", 4}, {3, "Text speed", "fast_text", 2}, {3, "Pause unfocused", "focus_pause", 2},
-        {3, "Room hints", "room_hints", 2}, {3, "Fast-forward", "ff_toggle", 2}, {3, "Forward speed", "ff_speed", 4},
-        {4, "Button prompts", "prompts", 2}, {4, "Control hints", "control_hints", 2}, {4, "UI scale", "ui_large", 2},
+        {3, "Room hints", "room_hints", 2}, {3, "Fast-forward", "ff_toggle", 2}, {3, "Forward speed", "ff_speed", 4}, {3, "Cheats", "cheats_menu", 2},
+        {4, "Button prompts", "prompts", 2}, {4, "Control hints", "control_hints", 2}, {4, "UI scale", "ui_large", 2}, {4, "Font", "font", 3},
     };
     static const char *const tab_captures[5] = {"settings-display", "settings-audio", "settings-controls", "settings-gameplay", "settings-access"};
     for (int t = 0; t < 5; t++) {
@@ -346,9 +549,14 @@ int main(int argc, char **argv) {
                 pad(dir);
                 CHECK(fe_setting(rows[r].key) != before, "%s changes with %s", rows[r].label, dir == FE_PAD_LEFT ? "Left" : "Right");
             }
-            pad(FE_PAD_Y);
             int fallback = -1;
             for (int i = 0; i < fe_setting_field_count; i++) if (!strcmp(fe_setting_fields[i].key, rows[r].key)) fallback = fe_setting_fields[i].fallback;
+            if (fallback < 0) {   /* Preset and Aspect ratio stand for other settings */
+                fe_settings_default(&fe.s);
+                fe_settings_changed();
+                continue;
+            }
+            pad(FE_PAD_Y);
             CHECK(fe_setting(rows[r].key) == fallback, "%s resets to its default with Y", rows[r].label);
         }
         pad(FE_PAD_RB);
@@ -456,6 +664,25 @@ int main(int argc, char **argv) {
     CHECK(fe_menu_open() && !(fe_take_requests() & (FE_REQ_QUIT | FE_REQ_LAUNCHER)), "Cancel keeps playing");
     pad(FE_PAD_A); pad(FE_PAD_LEFT); pad(FE_PAD_A);
     CHECK(fe_take_requests() & FE_REQ_LAUNCHER, "Quit asks the host to start the launcher");
+
+    /* Reset (the game's Save ends with "Hold RESET"): back to the title with
+     * the battery-backed RAM kept, and the title menu. */
+    {
+        uint8_t before_bat[8192], after_bat[8192];
+        sh_machine_battery(before_bat);
+        CHECK(down_to("Reset", 8), "reach Reset");
+        pad(FE_PAD_A);
+        CHECK(fe_menu_focus() == 100, "Reset asks first, focus on Cancel");
+        pad(FE_PAD_RIGHT); pad(FE_PAD_A);
+        CHECK(!fe_menu_open(), "Reset closes the menu");
+        sh_machine_battery(after_bat);
+        CHECK(!memcmp(before_bat, after_bat, sizeof(before_bat)), "Reset keeps the battery RAM");
+        host(400);
+        CHECK(fe_menu_title() && sh_machine_ram()[0x50] == 0 && sh_machine_ram()[0x51] == 1, "Reset reaches the title and its menu");
+        fe_menu_hide();
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+        pad(FE_PAD_START);
+    }
 
     /* Back to Resume, and the game continues from where it stopped. */
     for (int i = 0; i < 8 && strcmp(label(), "Resume"); i++) pad(FE_PAD_DOWN);
@@ -611,6 +838,28 @@ int main(int argc, char **argv) {
     CHECK(printing_clear, "no prompt while text prints");
     capture("prompt-dialogue-waiting", 960, 720);
 
+    /* ---- Font: the game's text redrawn in our fonts, presentation only ---- */
+    {
+        uint64_t hash = sh_machine_memory_hash();
+        int saved_font = fe.s.font, saved_icons = fe.s.tool_icons, saved_prompts = fe.s.prompts;
+        int diff[3] = {0}, elsewhere = 0;
+        fe.s.tool_icons = fe.s.prompts = 0;
+        for (int style = 0; style < 3; style++) {
+            fe.s.font = style;
+            const uint32_t *pic = fe_picture();
+            const uint32_t *machine = fe.s.steady_sprites ? sh_machine_field_argb() : sh_machine_argb();
+            for (int i = 0; i < 256 * 240; i++)
+                if (pic[i] != machine[i]) { diff[style]++; if (i / 256 < 140) elsewhere++; }
+            capture(style == 0 ? "font-original" : style == 1 ? "font-clear" : "font-thin", 960, 720);
+        }
+        fe.s.font = saved_font; fe.s.tool_icons = saved_icons; fe.s.prompts = saved_prompts;
+        CHECK(!diff[0], "Original font leaves the picture as the machine drew it (%d px differ)", diff[0]);
+        CHECK(diff[1] > 0 && diff[2] > 0 && diff[1] != diff[2], "Clear and Thin redraw the dialogue (%d, %d px)", diff[1], diff[2]);
+        CHECK(!elsewhere, "only the dialogue box's text changes (%d px above it)", elsewhere);
+        CHECK(sh_machine_memory_hash() == hash, "the font setting never changes machine state");
+        CHECK(fe_setting("font") == 1, "Clear is the default font");
+    }
+
     /* ---- Next character: tap, hold for the wheel ---- */
     sh_machine_restore(foyer, foyer_len, error, sizeof(error));
     fe_settings_default(&fe.s);
@@ -660,6 +909,45 @@ int main(int argc, char **argv) {
         sh_machine_poke(0x62c7, (uint8_t)(cart0[0x2c7] | 0x80));
         CHECK(fe_map_door(0x3d, 3) == 0, "a door whose alternate tile is a wall stops being a door");
         CHECK(fe_map_door(0x05, 1) == 0 && fe_map_door(0x00, 99) == -1, "a wall tile in the door list is no door; no such door");
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
+
+        /* Teammates where they stand: the live object table in the room on
+         * screen, the game's position record ($69CA...) elsewhere, so a group
+         * left by a door shows by that door, not in the middle of the room. */
+        {
+            const uint8_t *r = sh_machine_ram();
+            int room, x, y, here = r[0x4b], ok = 1;
+            for (int id = 0; id < 5; id++)
+                if (cart0[0x1fd + id] == here && r[0x400 + id] && !(r[0x400 + id] & 0x80))
+                    ok &= fe_map_member_position(id, &room, &x, &y) == 1 && room == here
+                          && x == (r[0x451 + id] << 8 | r[0x46c + id]) && y == (r[0x4a2 + id] << 8 | r[0x4bd + id]);
+            CHECK(ok, "in the room on screen, the live positions");
+            sh_machine_poke(0x6201, 0x20);   /* Emi in the east corridor, by its west door (80,128) */
+            sh_machine_poke(0x69ce, 0); sh_machine_poke(0x6a3c, 80); sh_machine_poke(0x6aaa, 0); sh_machine_poke(0x6b18, 112);
+            CHECK(fe_map_member_position(4, &room, &x, &y) == 1 && room == 0x20 && x == 80 && y == 112,
+                  "in another room, the game's position record (%02X %d,%d)", room, x, y);
+            sh_machine_poke(0x6b18, 0xf0);
+            CHECK(fe_map_member_position(4, &room, &x, &y) == 0, "a position outside the room is only a guess");
+            sh_machine_poke(0x6194 + 4, 0xff); sh_machine_poke(0x6199 + 4, 0xff);
+            CHECK(fe_map_member_position(4, &room, &x, &y) == -1, "no marker for the dead");
+        }
+        /* The Wide panel: a room that fits is centred; a larger one follows
+         * the active character and stops at the explored floor's edges (owner report,
+         * December 5, 2026). A 6 px area makes the foyer "larger". */
+        {
+            int here = sh_machine_ram()[0x4b], rx, ry, ax, ay, cx, cy, ex, ey;
+            int fits = fe_map_panel_center(here, 0, 0, 4000, 4000, &rx, &ry) && fe_map_panel_center(here, 900, -900, 4000, 4000, &ax, &ay);
+            CHECK(fits && rx == ax && ry == ay, "a room that fits the panel stays centred (%d,%d)", rx, ry);
+            fe_map_panel_center(here, rx + 5, ry - 3, 6, 6, &cx, &cy);
+            CHECK(cx == rx + 5 && cy == ry - 3, "a larger room follows the character (%d,%d)", cx, cy);
+            fe_map_panel_center(here, -2000, -2000, 6, 6, &cx, &cy);
+            fe_map_panel_center(here, -4000, -4000, 6, 6, &ex, &ey);
+            CHECK(cx > -2000 && cx < rx && cy > -2000 && cy < ry && cx == ex && cy == ey, "and stops at the floor's edge (%d,%d)", cx, cy);
+            int fx, fy;
+            fe_map_panel_center(here, 4000, 4000, 6, 6, &ex, &ey);
+            fe_map_panel_center(here, 8000, 8000, 6, 6, &fx, &fy);
+            CHECK(ex > rx && ey > ry && ex < 4000 && ey < 4000 && ex == fx && ey == fy, "on every side (%d,%d)", ex, ey);
+        }
         sh_machine_restore(foyer, foyer_len, error, sizeof(error));
 
         /* Visited: the room the player is in, once frames run through the front end. */
@@ -796,10 +1084,49 @@ int main(int argc, char **argv) {
             snprintf(name, sizeof(name), "map-panel-%s", wide[s].name);
             capture(name, wide[s].w, wide[s].h);
         }
+        /* With four items in every hand the full Tool list (282 rows) does
+         * not fit, so everyone but the active character folds to one row and
+         * the map still fits under Tool. */
+        free(frame);
+        frame = malloc(2560 * 1080 * 4);
+        for (int id = 0; id < 5; id++) {   /* Wood, Rope and Vacuum in every hand: Tool at its tallest */
+            sh_machine_poke(0x625a + id, 0x0c); sh_machine_poke(0x625f + id, 0x0d); sh_machine_poke(0x6264 + id, 0x02);
+        }
+        fe.s.safe_full = 1;
+        fe_compose(2560, 1080, frame);
+        {
+            int on = fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), lx, ly, lw, lh, tx, ty, tw, th;
+            int life = fe_panel_rect(EL_LIFE, &lx, &ly, &lw, &lh), tool = fe_panel_rect(EL_TOOL, &tx, &ty, &tw, &th);
+            FeLayout fl;
+            fe_layout(2560, 1080, &fl);
+            CHECK(life && tool && th <= 128 * fl.hud_scale, "Tool folds when four items each do not fit (%d rows)", th / fl.hud_scale);
+            CHECK(on && px == tx && py >= ty + th && py + ph <= 1080,
+                  "map panel at 21:9, full width, full hands: under the folded Tool (%d,%d %dx%d)", px, py, pw, ph);
+            capture("map-panel-21x9-full", 2560, 1080);
+        }
+        fe.s.safe_full = 0;
+        fe_compose(1920, 1080, frame);
+        {
+            int on = fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), lx, ly, lw, lh, tx, ty, tw, th;
+            int life = fe_panel_rect(EL_LIFE, &lx, &ly, &lw, &lh), tool = fe_panel_rect(EL_TOOL, &tx, &ty, &tw, &th);
+            CHECK(on && life && tool && (px == lx || (px == tx && py >= ty + th)), "map panel at 16:9 with full hands: shown (%d,%d)", px, py);
+        }
+        sh_machine_restore(foyer, foyer_len, error, sizeof(error));
         fe.s.safe_full = 0;
         fe.s.display_mode = 0;
         fe_compose(1280, 720, frame);
-        CHECK(!fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), "Original 4:3 shows no panels");
+        /* 4:3 keeps the panels beside the picture where they fit (owner
+         * request, December 6, 2026); Classic has none. */
+        CHECK(fe_panel_rect(EL_LIFE, &px, &py, &pw, &ph) && fe_panel_rect(EL_MAP, &px, &py, &pw, &ph), "4:3 at 16:9 shows the panels beside the picture");
+        fe_settings_preset(&fe.s, FE_PRESET_CLASSIC);
+        fe_compose(1280, 720, frame);
+        CHECK(!fe_panel_rect(EL_MAP, &px, &py, &pw, &ph) && !fe_panel_rect(EL_LIFE, &px, &py, &pw, &ph), "Classic shows no panels");
+        fe_settings_preset(&fe.s, FE_PRESET_MODERN);
+        CHECK(fe_settings_preset_of(&fe.s) == FE_PRESET_MODERN && fe.s.display_mode == 1 && fe.s.lighting && fe.s.map_panel, "Modern: widescreen, lighting, the map panel");
+        fe.s.crt = 1;
+        CHECK(fe_settings_preset_of(&fe.s) == FE_PRESET_MODERN, "CRT is outside the presets");
+        fe.s.lighting = 0;
+        CHECK(fe_settings_preset_of(&fe.s) == FE_PRESET_CUSTOM, "changing one of its settings makes it Custom");
         free(frame);
         fe_settings_default(&fe.s);
     }
@@ -833,6 +1160,61 @@ int main(int argc, char **argv) {
     FeSettings kept = fe.s;
     fe_shutdown();
     CHECK(fe_init(&config, error, sizeof(error)) && !memcmp(&kept, &fe.s, sizeof(kept)), "settings survive a restart");
+    /* Cheats: hidden until Gameplay, Cheats is Shown; then a sixth tab whose
+     * toggles reach the game, Give item, and a mark on saves. */
+    fe_settings_default(&fe.s);
+    fe_settings_changed();
+    CHECK(!fe_cheat_flags(), "no cheats by default");
+    if (!fe_menu_visible()) pad(FE_PAD_START);
+    for (int i = 0; i < 4 && strcmp(page(), "pause"); i++) pad(FE_PAD_B);
+    CHECK(down_to("Settings", 8), "cheats: reach Settings");
+    pad(FE_PAD_A);
+    pad_tab(3);
+    for (int i = 0; i < 6; i++) pad(FE_PAD_RB);
+    CHECK(fe_menu_tab() != 5, "no Cheats tab while hidden");
+    pad_tab(3);
+    CHECK(down_to("Cheats", 10), "reach Gameplay, Cheats");
+    pad(FE_PAD_RIGHT);
+    CHECK(fe_setting("cheats_menu") == 1, "Cheats shown");
+    pad_tab(5);
+    CHECK(fe_menu_tab() == 5 && !strcmp(label(), "Infinite HP"), "the Cheats tab opens on Infinite HP");
+    tick(200);
+    capture_set("settings-cheats");
+    static const char *const cheat_rows[] = {"Infinite HP", "No random battles", "One-hit wins", "Full Pray"};
+    static const unsigned cheat_bits[] = {1, 2, 8, 16};
+    for (int i = 0; i < 4; i++) {
+        CHECK(down_to(cheat_rows[i], 8), "reach %s", cheat_rows[i]);
+        pad(FE_PAD_RIGHT);
+        CHECK(fe_cheat_flags() == cheat_bits[i], "%s turns on alone (flags %u)", cheat_rows[i], fe_cheat_flags());
+        pad(FE_PAD_Y);
+    }
+    CHECK(down_to("Teleport", 8), "reach Teleport");
+    int room0 = fe_setting("cheat_room");
+    pad(FE_PAD_RIGHT);
+    CHECK(fe_setting("cheat_room") == room0 + 1, "Right picks the next room");
+    pad(FE_PAD_LEFT);
+    CHECK(down_to("Give item", 8), "reach Give item");
+    int item0 = fe_setting("cheat_item");
+    pad(FE_PAD_RIGHT);
+    CHECK(fe_setting("cheat_item") != item0, "Right picks another item");
+    pad(FE_PAD_A);
+    CHECK(strstr(fe_last_notice(), "Gave ") != NULL, "Give item gives it: %s", fe_last_notice());
+    char cheat_msg[160];
+    CHECK(fe_slot_save(8, cheat_msg, sizeof(cheat_msg)) && fe_slot_info(8)->cheats, "a save after a cheat carries the mark");
+    /* Unlock all doors: the switch flags of the locked doors, once. */
+    pad(FE_PAD_DOWN);
+    uint64_t before_unlock = sh_machine_memory_hash();
+    pad(FE_PAD_A);
+    CHECK(strstr(fe_last_notice(), "Unlocked ") != NULL && sh_machine_memory_hash() != before_unlock, "Unlock all doors opens them: %s", fe_last_notice());
+    pad(FE_PAD_A);
+    CHECK(strstr(fe_last_notice(), "No locked doors") != NULL, "a second time there are none left: %s", fe_last_notice());
+    pad(FE_PAD_DOWN);   /* wraps to Infinite HP */
+    pad(FE_PAD_RIGHT);
+    fe.s.cheats_menu = 0;
+    fe_settings_changed();
+    CHECK(!fe_cheat_flags() && fe_setting("cheat_hp") == 1, "hiding the tab turns cheats off, keeping their settings");
+    tick(100);
+    CHECK(fe_menu_tab() == 3, "the menu leaves the hidden tab for Gameplay");
     fe_settings_default(&fe.s);
     fe_settings_changed();
     char blocked[1200];

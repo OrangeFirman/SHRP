@@ -39,17 +39,42 @@ typedef struct {
     int safe_x, safe_w;                      /* the safe area, window pixels */
     int hud_w, hud_h, hud_scale, hud_x, hud_y;   /* party panel canvas (UI scale) */
     int panels;                              /* the panels fit beside the playfield */
+    /* The picture the host draws: pic_w columns of 240 rows, of which pic_e
+     * lie left of the game's 256. Original: 256 and 0. Wide: enough columns
+     * to reach both window edges at the playfield's scale. */
+    int pic_w, pic_e;
+    /* The redesigned battle (frontend/battle.c): the picture moves up so the
+     * corridor and the centre window under it are centred together, and the
+     * game's battle windows are hidden. */
+    int battle;
 } FeLayout;
-/* Wide side fill: black, or a static ordered-dither gradient. Clear the
- * window to black; when fe_fill_texture() is not NULL draw it with nearest
- * scaling over fe_fill_rect() (three times the playfield each way, one texel
- * per NES pixel), then the picture. fe_fill_version() changes when the
- * texture does, so the host uploads it only then. */
-#define FE_FILL_TEX_W 768
-#define FE_FILL_TEX_H 720
-const uint32_t *fe_fill_texture(void);
-unsigned fe_fill_version(void);
-void fe_fill_rect(const FeLayout *layout, int *x, int *y, int *w, int *h);
+/* The frame's picture, layout->pic_w x 240: the game's picture in the
+ * middle and, in Wide, the sides (black, or the widened battle corridor).
+ * Clear the window with fe_clear_color(), then draw it nearest-scaled so
+ * that its columns pic_e..pic_e+255 cover the game rectangle exactly. */
+const uint32_t *fe_wide_picture(const FeLayout *layout);
+uint32_t fe_clear_color(void);   /* ARGB, for the last fe_wide_picture() */
+
+/* Settings, Display, Filter (filter.c), for the game picture (and, with the
+ * panels on, the panels: fe_crt_source). The host
+ * asks fe_filter_scale() for k, uploads fe_filter()'s w*k by h*k picture
+ * (src itself when k is 1) and draws it over the same rectangle, scaled
+ * linearly when fe_filter_linear() is set. Presentation only. */
+enum { FE_FILTER_SHARP, FE_FILTER_CRT };
+int fe_filter_mode(void);
+int fe_filter_scale(int mode, int w, int game_h);
+int fe_filter_linear(int mode);
+const uint32_t *fe_filter(int mode, const uint32_t *src, int w, int h, int k);
+/* The same in two steps, so the host can make rows on several threads:
+ * begin (NULL when there is nothing to do), then rows 0..h*k in any split. */
+const uint32_t *fe_filter_begin(int mode, const uint32_t *src, int w, int h, int k);
+void fe_filter_rows(int y0, int y1);
+/* CRT with the panels on: the filter's source over the whole window, the
+ * HUD drawn in (frontend.c). Draw the filtered picture over o's rectangle
+ * (x, y, w*cw by h*ch window pixels) and leave the HUD out. */
+typedef struct { int w, h; float x, y, cw, ch; } FeCrtSource;
+const uint32_t *fe_crt_source(const FeLayout *layout, const uint32_t *pic, const uint32_t *hud, int ww, int wh, FeCrtSource *o);
+int fe_filter_scale_size(int mode, int w, int h, int game_h);
 /* Party panels on their own canvas at the UI scale. NULL when none show. */
 const uint32_t *fe_hud(const FeLayout *layout);
 int fe_panel_rect(int element, int *x, int *y, int *w, int *h);   /* window pixels, last fe_hud */
@@ -99,6 +124,28 @@ const uint32_t *fe_overlay(const FeLayout *layout);
 /* Software composition of the whole window, for tests and captures. */
 void fe_compose(int window_w, int window_h, uint32_t *out);
 
+/* Frame pacing for a window presented with VSync (pacing.c). Each pass of
+ * its loop the host calls fe_pacing_frames() with the seconds since the last
+ * call, runs that many frames (each fe_speed() long), and stretches their
+ * audio by fe_pacing_audio_ratio() through fe_resample(). It presents every
+ * pass in lockstep, otherwise when a frame ran, and reports the time between
+ * presents to fe_pacing_presented(). */
+enum { FE_PACE_TIMER, FE_PACE_LOCKSTEP };   /* by time between presents; one frame every `every` */
+typedef struct {
+    int mode, every, count;      /* every: 0 when the refresh has no lockstep */
+    double refresh, acc;         /* presents per second; frames owed */
+    double window[30];           /* present intervals, to confirm lockstep */
+    int window_n, warmup;
+} FePacing;
+#define FE_PACE_WINDOW 30
+void   fe_pacing_init(FePacing *p, double refresh_hz);   /* 0 when unknown */
+int    fe_pacing_frames(FePacing *p, double elapsed_s);
+void   fe_pacing_presented(FePacing *p, double interval_s);
+double fe_pacing_speed(const FePacing *p);               /* game speed relative to the console */
+double fe_pacing_audio_ratio(const FePacing *p, double queued_s, double target_s);
+typedef struct { double pos; int16_t last; } FeResampler;
+size_t fe_resample(FeResampler *r, const int16_t *in, size_t n, double ratio, int16_t *out, size_t cap);
+
 /* Test and diagnostic probes. */
 int  fe_menu_open(void);
 int  fe_paused(void);
@@ -119,5 +166,9 @@ const char *fe_map_page_name(void);
 int  fe_map_visited(int room);
 int  fe_map_saved(int room);           /* visited at the game's last save */
 int  fe_map_room_placed(int room);
+int  fe_map_room_real(int room);           /* not a placeholder of the door table */
+const char *fe_map_room_area(int room);   /* the map page's name, or "" */
 int  fe_map_door(int room, int door);  /* 1 open, 2 locked, 0 not a door now, -1 no such door */
+int  fe_map_warp_door(int room);       /* the door Teleport lands at, or -1 */
 int  fe_map_check_layout(char *message, size_t len);   /* rooms placed, or 0 with the problem */
+void fe_first_start_preset(void);   /* the window's first start, with no settings file: the Modern preset */

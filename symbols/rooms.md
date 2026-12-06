@@ -27,6 +27,8 @@ Game mode table at `$CE62` (`$51`), read in the code only:
 4. Entry bytes: X, Y, destination door index, destination room. The routine writes the destination room to `$61FD,X`. It places the leader at the destination door's tile in the new room, at offset +8 on both axes.
 5. It increments `$658A,X` and moves the leader's followers (`$616A`, `$616F`, `$6174` through `$FB02`/`$FB1B`).
 
+The Teleport cheat (`core/hooks/cheats.inc`) uses this routine: the read policy sees RAM reads only, not the ROM list, so it moves `$17`/`$18` to RAM at the first comparison and answers the rest. Traced in play, December 5, 2026: every real room is reached, and the placeholders (`$4F`–`$5F` but `$55`) land in garbled scenes, so the front end does not offer them.
+
 `tools/rooms.py` prints every room's doors from the player's PRG. `tools/rooms.py check` lists 25 doors whose destination does not lead back:
 
 - the 18 placeholders
@@ -43,15 +45,15 @@ Several of these may be drops or one-way passages. That isn't checked in play ye
 
 ## Floor plan
 
-The game has none, so the map's layout (`frontend/map/rooms.inc`) follows StarFighters76's eight area maps on GameFAQs. `tools/map_layout.py` builds it from copies saved in `build/maps/` (never committed):
+The game has none: its doors are portals. Since December 5, 2026 the map's layout (`frontend/map/rooms.inc`) is our own, written by `tools/map_layout.py` from the player's PRG (`docs/map.md`):
 
-- The maps are drawn at 14/16 of the game's scale. Each room's door tiles from the door table land on the map's door squares, so aligning them places the room's own coordinates on the page.
-- Rooms with several doors matched automatically: `$00` 9 of 14 doors, `$0A` 7 of 8, `$11` 7 of 11, `$3D` 6 of 6, and others.
-- One-door rooms were identified by the arrow or link number from their parent room's door, checked against the room's size in screens.
-- The three identical side rooms of `$13` (`$42`, `$1E`, `$46`) follow the order of their doors on `$13`, top to bottom.
-- `$2B`, `$2C` and `$19` have no door drawn, so their positions are estimates that keep every door inside the outline.
-- Every door tile is part of its room's outline, even where the drawing's edge falls just short of it (stairs, fireplaces).
+- **Room shapes** are not stored. A room's shape is its walkable floor: every 16-pixel tile within the room's size (above) whose type is not 1 (wall), 4-connected to a door tile, with enclosed holes filled. Type 0 is plain floor; furniture, rubble and stairs have their own types and count as floor. Big areas such as `$00` (3×3 screens) are networks of one-tile corridors with doors along them.
+- **Door sides.** A door tile has one walkable neighbour; its outward side is the opposite one. A door with none or several (a staircase in the open floor: `$31`'s four stair tiles, `$2B`–`$2E`) takes the nearest edge of the floor and is drawn as a square.
+- **Links.** A door leads back when the destination's door lists this door (`tools/rooms.py check`). Only those become corridors, and only within a page; the others are falls, traps or walls (above and below).
+- **Pages.** Rooms are grouped into eight areas as in the first map: 1st Floor, 2nd Floor, Courtyard, East Wing, Basement, Dungeon, Lake and Mamiya's Domain.
 - `$36` is not placed: no door leads to it.
+
+Before December 5, 2026 (0.2.0 to 0.3.1) the positions and outlines followed StarFighters76's eight area maps on GameFAQs, aligned by the door squares drawn on them.
 
 ## Door tiles and locks
 

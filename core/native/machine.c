@@ -11,6 +11,8 @@
 #include "cartridge.h"
 
 #include "../hooks/field_input.inc"
+#include "../hooks/party.inc"
+#include "../hooks/sprites.inc"
 
 /* The browser's steady-sprite view, reused unchanged. It writes into this
  * file's own ARGB buffer instead of the browser's RGBA one. */
@@ -30,10 +32,51 @@ const uint8_t *sh_machine_ciram(void) { size_t n; return cyc_ppu_ciram(&n); }
 _Static_assert(sizeof(ShLine) == sizeof(CycLine), "ShLine mirrors CycLine");
 const ShLine *sh_machine_lines(void) { return (const ShLine *)cyc_frame_lines(); }
 int sh_machine_mirroring(void) { return (int)hw_cart.mirroring; }
+const uint8_t *sh_machine_palette(void) { return cyc_ppu_palette(); }
+void sh_machine_sprite_cover(uint8_t *out) {
+    memset(out, 0, 256 * 240);
+    static uint8_t oam[(64 + SH_PASS_MAX) * 4];
+    const uint8_t *shown = cyc_ppu_oam(), *opaque = cyc_frame_bg_opaque();
+    const CycLine *lines = cyc_frame_lines();
+    size_t len;
+    const uint8_t *chr = cyc_chr_ram(&len);
+    if (!shown || !lines || !chr || len < 8192) return;
+    memcpy(oam, shown, 256);
+    /* With steady sprites the picture also has the ones the game overwrote. */
+    const uint8_t *ram = sh_machine_ram();
+    const int total = 64 + (ram[0x51] == 2 && !ram[0xc8] && !ram[0x88] ? sh_lost_sprites(oam, oam + 256, SH_PASS_MAX) : 0);
+    for (int y = 0; y < 240; ++y) {
+        const CycLine *line = lines + y;
+        if (!(line->mask & 0x10)) continue;
+        const int height = line->ctrl & 0x20 ? 16 : 8;
+        for (int i = 0; i < total; ++i) {
+            const uint8_t *obj = oam + 4 * i;
+            int row = y - obj[0] - 1;
+            if ((unsigned)row >= (unsigned)height) continue;
+            unsigned attr = obj[2], tile = obj[1];
+            if (attr & 0x80) row = height - 1 - row;
+            unsigned pattern = height == 16 ? ((tile & 1) << 12) + (tile & 254) * 16 + (row >> 3) * 16 :
+                ((line->ctrl & 8) ? 4096 : 0) + tile * 16;
+            int lo = chr[pattern + (row & 7)], hi = chr[pattern + (row & 7) + 8];
+            for (int col = 0; col < 8; ++col) {
+                unsigned x = obj[3] + col, bit = attr & 0x40 ? col : 7 - col;
+                if (x >= 256 || (x < 8 && !(line->mask & 4))) continue;
+                if (!(((lo >> bit) & 1) | ((hi >> bit) & 1))) continue;
+                if ((attr & 0x20) && opaque && opaque[y * 256 + x]) continue;
+                out[y * 256 + x] = 1;
+            }
+        }
+    }
+}
+uint8_t sh_machine_chr(unsigned a) {
+    uint32_t i = hw_cart_chr_index((uint16_t)(a & 0x1fff));
+    return hw_cart.chr && (hw_cart.chr_ram || i < hw_cart.chr_len) ? hw_cart.chr[i] : 0;
+}
 
 static int16_t pcm[2048];
 static uint8_t rgba[256 * 240 * 4];
 static const ShVersion *booted;
+static const uint8_t *boot_image;   /* the cartridge, for a reset */
 
 const ShVersion *sh_machine_version(void) { return booted; }
 
@@ -50,14 +93,27 @@ int sh_machine_boot(const uint8_t *image, size_t len, const uint8_t *battery, si
         return 0;
     }
     booted = version;
+    boot_image = image;
     if (cyc_nvram_size(0) != 8192) { snprintf(error, error_len, "Expected 8 KiB battery RAM."); return 0; }
     if (battery_len && !cyc_nvram_import(0, battery, battery_len)) {
         snprintf(error, error_len, "The battery save does not match this cartridge."); return 0;
     }
+    sprites_attach();
+    cheats_attach();
+    party_attach(image + 16);
     cyc_power_on(0);
     cyc_run_power_on();
     if (!cyc_audio_enable(48000)) { snprintf(error, error_len, "Audio could not start."); return 0; }
     return 1;
+}
+
+/* The console's Reset: the game starts again from its title with the
+ * battery-backed cartridge RAM as it is. The machine is powered on afresh
+ * with that RAM, which the game cannot tell from a reset. */
+int sh_machine_reset(char *error, size_t error_len) {
+    static uint8_t battery[8192];
+    if (!boot_image || !sh_machine_battery(battery)) { snprintf(error, error_len, "The game is not running."); return 0; }
+    return sh_machine_boot(boot_image, SH_IMAGE_BYTES, battery, sizeof(battery), error, error_len);
 }
 
 void sh_machine_frame(unsigned buttons) {

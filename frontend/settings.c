@@ -16,8 +16,10 @@ const FeSettingField fe_setting_fields[] = {
     FIELD(room_hints, 0, 1, 1), FIELD(prompts, 0, 1, 1), FIELD(ui_large, 0, 1, 0),
     FIELD(ff_toggle, 0, 1, 0), FIELD(ff_speed, 0, 3, 2),
     FIELD(display_mode, 0, 1, 0), FIELD(safe_full, 0, 1, 0), FIELD(party_panels, 0, 1, 1), FIELD(tool_icons, 0, 1, 1),
-    FIELD(side_fill, 0, 1, 0), FIELD(control_hints, 0, 1, 1), FIELD(ui_sounds, 0, 1, 1),
-    FIELD(map_panel, 0, 1, 0),
+    FIELD(control_hints, 0, 1, 1), FIELD(ui_sounds, 0, 1, 1),
+    FIELD(map_panel, 0, 1, 0), FIELD(font, 0, 2, 1), FIELD(vsync, 0, 1, 1), FIELD(crt, 0, 1, 0), FIELD(wide_rooms, 0, 1, 1), FIELD(lighting, 0, 1, 0), FIELD(layered_sound, 0, 1, 1), FIELD(title_menu, 0, 1, 1), FIELD(item_menu, 0, 1, 1),
+    FIELD(cheats_menu, 0, 1, 0), FIELD(cheat_hp, 0, 1, 0), FIELD(cheat_battles, 0, 1, 0), FIELD(cheat_room, 0, 0x5f, 0),
+    FIELD(cheat_onehit, 0, 1, 0), FIELD(cheat_pray, 0, 1, 0), FIELD(cheat_item, 1, 0x47, 1),
 };
 const int fe_setting_field_count = (int)(sizeof(fe_setting_fields) / sizeof(fe_setting_fields[0]));
 
@@ -32,6 +34,46 @@ void fe_settings_default(FeSettings *s) {
     for (int i = 0; i < fe_setting_field_count; i++)
         *(int *)((char *)s + fe_setting_fields[i].offset) = fe_setting_fields[i].fallback;
     fe_default_bindings(s->bind);
+}
+
+/* The presets (owner request, December 6, 2026: "Two presets: modern /
+ * original"). Modern: widescreen with the rest of the room, the panels, the
+ * map panel, tool icons, hints and prompts, lighting, the Clear font and the
+ * redesigned inventory.
+ * Classic: the game's own 4:3 picture, font and windows, with none of them.
+ * The window, VSync, CRT, the safe area and everything outside Display stay
+ * as they are. A preset is Custom once any of its settings is changed. */
+typedef struct { const char *key; int modern, classic; } PresetField;
+static const PresetField preset_fields[] = {
+    {"display_mode", 1, 0}, {"party_panels", 1, 0}, {"map_panel", 1, 0}, {"tool_icons", 1, 0},
+    {"control_hints", 1, 0}, {"prompts", 1, 0}, {"lighting", 1, 0}, {"font", 1, 0}, {"item_menu", 1, 0},
+};
+#define PRESET_FIELDS (int)(sizeof(preset_fields) / sizeof(preset_fields[0]))
+
+void fe_settings_preset(FeSettings *s, int preset) {
+    for (int i = 0; i < PRESET_FIELDS; i++)
+        *fe_setting_ptr(s, preset_fields[i].key) = preset == FE_PRESET_MODERN ? preset_fields[i].modern : preset_fields[i].classic;
+}
+
+int fe_settings_preset_of(const FeSettings *s) {
+    int modern = 1, classic = 1;
+    for (int i = 0; i < PRESET_FIELDS; i++) {
+        int v = *fe_setting_ptr((FeSettings *)s, preset_fields[i].key);
+        modern &= v == preset_fields[i].modern;
+        classic &= v == preset_fields[i].classic;
+    }
+    return modern ? FE_PRESET_MODERN : classic ? FE_PRESET_CLASSIC : FE_PRESET_CUSTOM;
+}
+
+/* Settings retired on December 6, 2026 (owner: "settings bloat"): Scaling
+ * (always whole steps where they fit), Pixel shape (square), Sprite flicker
+ * (sprites the NES hid are drawn) and Wide rooms (always, in Widescreen).
+ * Old files may still name them; they keep these values. */
+static void retire(FeSettings *s) {
+    s->integer_scale = 1;
+    s->tv_aspect = 0;
+    s->steady_sprites = 1;
+    s->wide_rooms = 1;
 }
 
 int fe_settings_load(const char *path, FeSettings *s, char *message, size_t message_len) {
@@ -81,6 +123,7 @@ int fe_settings_load(const char *path, FeSettings *s, char *message, size_t mess
         }
     }
     fclose(f);
+    retire(s);
     /* Version 1 defaults upgrade to the current ones; a player's own choices
      * stay, and an upgraded default yields where they took its input. */
     if (bindings_version < FE_BINDINGS_VERSION) {

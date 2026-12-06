@@ -1,5 +1,6 @@
-/* Wide presentation (Phase 6): the procedural side fill, the party panels and
- * the tool icons beside names in the game's own windows.
+/* Wide presentation (Phase 6): the widened battle corridor, the party panels and
+ * the tool icons beside names in the game's own windows. The redesigned
+ * battle's centre window is battle.c.
  *
  * Nothing here changes the machine. Party data is read from cartridge RAM at
  * the frame boundary; item names are the player's own ROM's dictionary
@@ -96,7 +97,14 @@ enum { CORNER = 0xfb, HORIZONTAL = 0xfc, VERTICAL = 0xfd, BLANK = 0xff };
 static int wall(int t) { return t == CORNER || t == VERTICAL; }
 static int letter(int t) { return (t >= 0xa0 && t <= 0xcb && t != 0xa4) || (t >= 0xd0 && t <= 0xd7) || t == 0xf0; }
 
+int fe_visible_tile_row(const ShLine *line, const uint8_t *tiles, int mirror, uint8_t row[32]);
 static int visible_tile_row(const ShLine *line, const uint8_t *tiles, int mirror, uint8_t row[32]) {
+    return fe_visible_tile_row(line, tiles, mirror, row);
+}
+
+/* The 32 background tiles a scanline shows, left to right; returns the
+ * pixel column where the first whole tile starts. */
+int fe_visible_tile_row(const ShLine *line, const uint8_t *tiles, int mirror, uint8_t row[32]) {
     int v = line->v, fine = line->fine_x;
     int scroll = ((v >> 5) & 32) + (v & 31) - 2 + (fine ? 1 : 0);
     int base = ((v >> 5) & 31) * 32;
@@ -223,46 +231,125 @@ void fe_draw_tool_icons(uint32_t *picture) {
     }
 }
 
-/* ---- Side fill: black, or a static ordered-dither gradient ----
- * The owner chose black or a dither over the blurred extension (December 1,
- * 2026). The dither is a 4x4 Bayer pattern on the NES pixel grid: dots of a
- * dark grey that thin out with distance from the playfield's edge. It never
- * depends on the picture, so it is built once. */
-static uint32_t fill_tex[FE_FILL_TEX_W * FE_FILL_TEX_H];
-static unsigned fill_version, fill_built;
+/* ---- The battle corridor, widened (owner request and mockup, December 5,
+ * 2026) ----
+ * In Wide the battle's corridor opens up across the frame:
+ *   - the dark space between its side walls widens, so the enemy stands in a
+ *     broad hall instead of a small box: the walls, as the game drew them,
+ *     move outward by up to GAP columns each, and the far ceiling beam
+ *     stretches with them (its straight middle repeats in 8-pixel steps; its
+ *     angled corners move with the walls);
+ *   - the front pillars' flat faces continue outward to the window's edges as
+ *     a wall (their outer 16 columns, repeated);
+ *   - everything else at the sides takes the backdrop colour, so the screen
+ *     flashes the game uses on a hit fill the whole frame.
+ * The enemy and everything else in the middle stay where the game put them,
+ * at their own size.
+ *
+ * The geometry is the corridor's, measured from the picture (docs/wide.md):
+ * the walls end at columns 80 and 176 in rows 48-143, and the beam's corners
+ * at 96 and 160 in rows 32-47. Only pixels the game drew in the band are
+ * used; the only pixels made up are backdrop and repeated beam and wall.
+ *
+ * It applies only when the frame has the corridor's frame around it: rows
+ * 0-31 one colour, and the picture's margins beside the view (columns 0-31
+ * and 224-255 of rows 32-143) that same colour. Otherwise (a frame still
+ * showing the field, or anything unexpected) the picture is left alone and
+ * the sides stay black. */
+#define BEAM_BOTTOM 48
+#define BEAM_STEP 8
+#define FACE 16      /* the pillar face's outer columns, repeated outward */
+#define GAP 40       /* columns each wall moves outward, where there is room */
 
-static void build_dither(void) {
-    static const int bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-    for (int y = 0; y < FE_FILL_TEX_H; y++)
-        for (int x = 0; x < FE_FILL_TEX_W; x++) {
-            /* Distance outside the playfield (texels 256..511 x 240..479), in NES pixels. */
-            int dx = x < 256 ? 256 - x : x >= 512 ? x - 511 : 0;
-            int dy = y < 240 ? 240 - y : y >= 480 ? y - 479 : 0;
-            int d = dx > dy ? dx : dy;
-            double level = d ? 1.0 - d / 56.0 : 0;
-            if (level < 0) level = 0;
-            level = level * level * 0.75;
-            int on = d && level * 16 > bayer[y & 3][x & 3];
-            fill_tex[y * FE_FILL_TEX_W + x] = on ? 0xff2a2a2au : 0xff000000u;
+/* The corridor's frame around the view, in a picture with stride pw. */
+static int guard(const uint32_t *p, int pw) {
+    uint32_t bg = p[0];
+    for (int y = 0; y < BATTLE_VIEW_TOP; y++)
+        for (int x = 0; x < 256; x++) if (p[y * pw + x] != bg) return 0;
+    for (int y = BATTLE_VIEW_TOP; y < BATTLE_VIEW_BOTTOM; y++)
+        for (int x = 0; x < BATTLE_VIEW_LEFT; x++)
+            if (p[y * pw + x] != bg || p[y * pw + 255 - x] != bg) return 0;
+    return 1;
+}
+
+int fe_battle_guard(const uint32_t *picture) { return guard(picture, 256); }
+
+uint32_t fe_battle_extend(uint32_t *w, int pw, int e) {
+    const uint32_t *p = w + e;   /* the game's picture, stride pw */
+    uint32_t bg = p[0];
+    if (!guard(p, pw)) return 0;
+    /* Keep at least one face width of wall outside each pillar. */
+    int shift = e + BATTLE_VIEW_LEFT - FACE;
+    if (shift > GAP) shift = GAP;
+    if (shift < 0) shift = 0;
+    static uint32_t band[256];
+    for (int y = 0; y < 240; y++) {
+        uint32_t *row = w + (size_t)y * pw;
+        for (int x = 0; x < e; x++) row[x] = bg;
+        for (int x = e + 256; x < pw; x++) row[x] = bg;
+        if (y < BATTLE_VIEW_TOP || y >= BATTLE_VIEW_BOTTOM) continue;
+        memcpy(band, row + e, sizeof(band));
+        int beam = y < BEAM_BOTTOM;
+        int a = beam ? 96 : 80, b = beam ? 160 : 176;   /* the middle that stays */
+        uint32_t *mid = row + e;   /* picture columns; negative reaches the left side */
+        int l0 = BATTLE_VIEW_LEFT - shift, r0 = BATTLE_VIEW_RIGHT + shift;
+        for (int x = l0; x < a; x++)
+            mid[x] = beam ? band[a + (((x - a) % BEAM_STEP) + BEAM_STEP) % BEAM_STEP] : bg;
+        for (int x = b; x < r0; x++)
+            mid[x] = beam ? band[b - BEAM_STEP + (x - b) % BEAM_STEP] : bg;
+        for (int x = BATTLE_VIEW_LEFT; x < a; x++) mid[x - shift] = band[x];
+        for (int x = b; x < BATTLE_VIEW_RIGHT; x++) mid[x + shift] = band[x];
+        for (int x = -e; x < l0; x++)
+            mid[x] = band[BATTLE_VIEW_LEFT + (((x - l0) % FACE) + FACE) % FACE];
+        for (int x = r0; x < pw - e; x++)
+            mid[x] = band[BATTLE_VIEW_RIGHT - FACE + (x - r0) % FACE];
+    }
+    return bg | 0xff000000u;
+}
+
+/* The redesigned battle's edge fade (owner mockup, December 5, 2026): the
+ * widened wall darkens toward both frame edges in two dithered steps, each a
+ * step down the NES palette's brightness rows (0x2n -> 0x1n -> 0x0n ->
+ * black), so it works for any corridor's colours. Within FADE picture
+ * columns of either end of the picture, never inside the game's own 256,
+ * with a 4x4 Bayer threshold anchored to the game's columns. View rows only. */
+#define FADE 128
+extern uint32_t hw_palette_argb[512];
+
+static uint32_t darker(uint32_t c) {
+    for (int i = 0; i < 64; i++)
+        if ((hw_palette_argb[i] | 0xff000000u) == (c | 0xff000000u)) {
+            if ((i & 15) >= 13 || i < 16) return 0xff000000u | hw_palette_argb[0x0f];
+            return 0xff000000u | hw_palette_argb[i - 16];
         }
-    fill_built = 1;
+    return 0xff000000u | hw_palette_argb[0x0f];
 }
 
-const uint32_t *fe_fill_texture(void) {
-    if (fe.s.side_fill != 1) return NULL;
-    if (!fill_built) { build_dither(); fill_version++; }
-    return fill_tex;
-}
-unsigned fe_fill_version(void) { return fill_version; }
-void fe_fill_rect(const FeLayout *l, int *x, int *y, int *w, int *h) {
-    *x = l->game_x - l->game_w; *y = l->game_y - l->game_h;
-    *w = 3 * l->game_w; *h = 3 * l->game_h;
+void fe_battle_fade(uint32_t *w, int pw, int e) {
+    static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    int fade = e < FADE ? e : FADE;
+    if (fade < 4) return;
+    uint32_t last_c = 0, last_d = 0;
+    for (int y = BATTLE_VIEW_TOP; y < BATTLE_VIEW_BOTTOM; y++) {
+        uint32_t *row = w + (size_t)y * pw;
+        for (int side = 0; side < 2; side++)
+            for (int d = 0; d < fade; d++) {
+                int x = side ? pw - 1 - d : d;
+                uint32_t c = row[x];
+                if (c != last_c) { last_c = c; last_d = darker(c); }
+                double t = (double)d / fade, thr = (bayer[y & 3][(x - e) & 3] + 0.5) / 16;
+                if (t < 0.5) row[x] = 2 * t > thr ? last_d : 0xff000000u | hw_palette_argb[0x0f];
+                else if (!(2 * t - 1 > thr)) row[x] = last_d;
+            }
+    }
 }
 
 /* ---- Party panels ---- */
 static void draw_tiles(FeCanvas *c, int x, int y, const uint8_t *tiles, int n, uint32_t color) {
     for (int i = 0; i < n; i++) fe_tile(c, x + 8 * i, y, tiles[i], color);
 }
+
+void fe_draw_tool_icon(FeCanvas *c, int x, int y, int id) { if (id >= 0 && id < 5) draw_icon(c->px, c->w, c->h, x, y, id, 10); }
 
 uint32_t fe_character_color(int id) { return tool_color[id >= 0 && id < 5 ? id : 0]; }
 
@@ -284,18 +371,24 @@ static void titled_window(FeCanvas *c, int x, int y, int w, int h, const char *t
 
 int fe_life_height(void) { return (FE_PANEL_TOP + 5 * 20 + 8 + 7) & ~7; }
 
-void fe_draw_life(FeCanvas *c, int x, int y) {
+/* In the redesigned battle (battle.c) the character whose turn it is gets a
+ * band and the cursor, and the switch keys go (switching does nothing there). */
+void fe_draw_life(FeCanvas *c, int x, int y, int battle) {
     Member m[5];
     int n = read_party(m), h = fe_life_height();
     titled_window(c, x, y, FE_PANEL_W, h, "Life");
     for (int i = 0; i < n; i++) {
         int ry = y + FE_PANEL_TOP + i * 20;
         uint32_t name_color = fe_color(m[i].active ? 0x21 : C_WHITE);
+        if (battle && m[i].active) {
+            fe_fill(c, x + 6, ry - 3, FE_PANEL_W - 12, 19, fe_color(C_BAND));
+            fe_glyph(c, x + 9, ry, G_RIGHT, fe_color(C_WHITE));
+        }
         /* The key that switches to this character, when the keyboard is in use. */
         int key = fe.s.bind[ACT_CHOOSE1 + i].key[0];
-        if (!fe.last_pad && key && fe.s.control_hints) fe_input_glyph(c, x + 7, ry - 2, 0, key, 0);
+        if (!battle && !fe.last_pad && key && fe.s.control_hints) fe_input_glyph(c, x + 7, ry - 2, 0, key, 0);
         if (fe.s.tool_icons) draw_icon(c->px, c->w, c->h, x + 23, ry - 1, i, 10);
-        else if (m[i].active) fe_tile(c, x + 24, ry, 0xfe, fe_color(C_WHITE));
+        else if (m[i].active && !battle) fe_tile(c, x + 24, ry, 0xfe, fe_color(C_WHITE));
         draw_tiles(c, x + 35, ry, m[i].name, m[i].name_len, name_color);
         char hp[16];
         snprintf(hp, sizeof(hp), "%d/%d", m[i].hp, m[i].max);
@@ -308,37 +401,104 @@ void fe_draw_life(FeCanvas *c, int x, int y) {
     }
 }
 
-int fe_tool_height(void) {
-    Member m[5];
-    int n = read_party(m), h = FE_PANEL_TOP + 8;
-    for (int i = 0; i < n; i++) {
-        int items = 0;
-        for (int s = 0; s < 4; s++) items += m[i].items[s] != 0;
-        h += 12 + 10 * (items ? items : 1);
-    }
+/* Each character carries up to four items (the signature tool, two carried
+ * items and the equipped weapon), one per row under the name. With five
+ * characters at four items that is 282 rows, more than the panel has beside
+ * the playfield or in the battle. So when the full list does not fit, every
+ * character but the active one folds to a single row: the name, and the
+ * first item at the right with "+n" for the rest. The active character keeps
+ * the full list. The folded panel needs at most 122 rows. */
+static int items_of(const Member *m) {
+    int items = 0;
+    for (int s = 0; s < 4; s++) items += m->items[s] != 0;
+    return items;
+}
+
+/* fold 0: every list in full; 1: everyone but the active character on one
+ * row; 2: everyone on one row (a panel too short even for 1). */
+static int folded_row(const Member *m, int fold) { return fold == 2 || (fold == 1 && !m->active); }
+
+static int tool_height(const Member *m, int n, int fold) {
+    int h = FE_PANEL_TOP + 8;
+    for (int i = 0; i < n; i++)
+        h += folded_row(&m[i], fold) ? 12 : 12 + 10 * (items_of(&m[i]) ? items_of(&m[i]) : 1);
     return (h + 7) & ~7;
 }
 
-void fe_draw_tool(FeCanvas *c, int x, int y, int max_h) {
+static int tool_fold(const Member *m, int n, int max_h) {
+    int fold = 0;
+    while (fold < 2 && tool_height(m, n, fold) > max_h) fold++;
+    return fold;
+}
+
+int fe_tool_height_within(int max_h) {
     Member m[5];
-    int n = read_party(m), h = fe_tool_height();
+    int n = read_party(m);
+    return tool_height(m, n, tool_fold(m, n, max_h));
+}
+
+int fe_tool_height(void) { return fe_tool_height_within(1 << 20); }
+
+const char *fe_item_name(int item, char *out, size_t len) {
+    if (len) out[0] = 0;
+    if (item > 0 && item < ITEMS && item_len[item]) fe_tiles_text(item_tiles[item], item_len[item], out, len);
+    return out;
+}
+
+static void draw_item(FeCanvas *c, int x, int y, int item, int max_chars, uint32_t color) {
+    int len = item < ITEMS ? item_len[item] : 0;
+    if (len) draw_tiles(c, x, y, item_tiles[item], len > max_chars ? max_chars : len, color);
+    else { char t[8]; snprintf(t, sizeof(t), "$%02X", item); fe_text(c, x, y, t, color); }
+}
+
+/* For the inventory (inventory.c): an item's name as the game's tiles. */
+int fe_item_width(int item) { return item > 0 && item < ITEMS && item_len[item] ? 8 * item_len[item] : 24; }
+int fe_draw_item(FeCanvas *c, int x, int y, int item, int max_chars, uint32_t color) {
+    draw_item(c, x, y, item, max_chars, color);
+    int w = fe_item_width(item);
+    return w > 8 * max_chars ? 8 * max_chars : w;
+}
+
+void fe_draw_tool(FeCanvas *c, int x, int y, int max_h, int battle) {
+    Member m[5];
+    int n = read_party(m), fold = tool_fold(m, n, max_h), h = tool_height(m, n, fold);
     if (h > max_h) h = max_h & ~7;
     titled_window(c, x, y, FE_PANEL_W, h, "Tool");
     int ry = y + FE_PANEL_TOP, bottom = y + h - 8, max_chars = (FE_PANEL_W - 32 - 8) / 8;
     for (int i = 0; i < n && ry + 8 <= bottom; i++) {
         uint32_t name_color = fe_color(m[i].active ? 0x21 : C_WHITE);
+        int items = items_of(&m[i]), folded = folded_row(&m[i], fold);
+        if (battle && m[i].active)
+            fe_fill(c, x + 6, ry - 2, FE_PANEL_W - 12, folded ? 12 : 12 + 10 * (items ? items : 1), fe_color(C_BAND));
         if (fe.s.tool_icons) draw_icon(c->px, c->w, c->h, x + 10, ry - 1, i, 10);
         draw_tiles(c, x + 24, ry, m[i].name, m[i].name_len, name_color);
+        if (folded) {
+            /* One row: the first item at the right, then "+n" for the rest. */
+            int first = 0;
+            for (int s = 0; s < 4 && !first; s++) first = m[i].items[s];
+            char more[4] = "";
+            if (items > 1) snprintf(more, sizeof(more), "+%d", items - 1);
+            int room = (FE_PANEL_W - 8 - 24 - 8 * m[i].name_len - 8) / 8 - (int)strlen(more);
+            if (first && room > 0) {
+                int len = first < ITEMS && item_len[first] ? item_len[first] : 3;
+                if (len > room) len = room;
+                int right = x + FE_PANEL_W - 8 - 8 * (int)strlen(more);
+                draw_item(c, right - 8 * len, ry, first, len, fe_color(C_LIGHT));
+                fe_text(c, right, ry, more, fe_color(C_GRAY));
+            } else if (!first) fe_text(c, x + FE_PANEL_W - 8 - 40, ry, "Empty", fe_color(C_GRAY));
+            ry += 12;
+            continue;
+        }
         ry += 12;
         int shown = 0;
         for (int s = 0; s < 4; s++) {
             int item = m[i].items[s];
             if (!item) continue;
             if (ry + 8 > bottom) break;
-            int len = item < ITEMS ? item_len[item] : 0;
-            uint32_t color = fe_color(s == 3 ? C_ACCENT : C_LIGHT);   /* slot 3: the equipped weapon */
-            if (len) draw_tiles(c, x + 32, ry, item_tiles[item], len > max_chars ? max_chars : len, color);
-            else { char t[8]; snprintf(t, sizeof(t), "$%02X", item); fe_text(c, x + 32, ry, t, color); }
+            /* Slot 3 is the equipped weapon; in a battle the active
+             * character's items are white on the band. */
+            uint32_t color = fe_color(battle && m[i].active ? C_WHITE : s == 3 ? C_ACCENT : C_LIGHT);
+            draw_item(c, x + 32, ry, item, max_chars, color);
             ry += 10;
             shown++;
         }
@@ -357,16 +517,23 @@ int fe_hints_height(void) { return (FE_PANEL_TOP + HINT_ROWS * 13 + 6 + 7) & ~7;
 
 void fe_draw_hints(FeCanvas *c, int x, int y) {
     titled_window(c, x, y, FE_PANEL_W, fe_hints_height(), "Controls");
-    int pad = fe.last_pad, fam = fe_family();
+    int pad = fe.last_pad, fam = fe_family(), codes[HINT_ROWS], label_x = 44;
+    /* The labels start clear of the widest glyph (a gamepad's Menu button is wide). */
     for (int i = 0; i < HINT_ROWS; i++) {
-        int ry = y + FE_PANEL_TOP + i * 13;
-        if (hint_rows[i].action < 0) { fe_text(c, x + 44, ry, hint_rows[i].label, fe_color(C_LIGHT)); continue; }
+        codes[i] = -1;
+        if (hint_rows[i].action < 0) continue;
         const FeBinding *b = &fe.s.bind[hint_rows[i].action];
-        int code = pad ? b->pad : b->key[0];
-        if (!pad && hint_rows[i].action == ACT_MENU) code = 41;   /* Esc always opens the menu */
+        codes[i] = pad ? b->pad : b->key[0];
+        if (!pad && hint_rows[i].action == ACT_MENU) codes[i] = 41;   /* Esc always opens the menu */
+        if ((pad ? codes[i] >= 0 : codes[i] > 0) && 8 + fe_input_glyph_width(pad, codes[i], fam) + 6 > label_x)
+            label_x = 8 + fe_input_glyph_width(pad, codes[i], fam) + 6;
+    }
+    for (int i = 0; i < HINT_ROWS; i++) {
+        int ry = y + FE_PANEL_TOP + i * 13, code = codes[i];
+        if (hint_rows[i].action < 0) { fe_text(c, x + label_x, ry, hint_rows[i].label, fe_color(C_LIGHT)); continue; }
         if (pad ? code >= 0 : code > 0) fe_input_glyph(c, x + 8, ry - 2, pad, code, fam);
         else fe_text(c, x + 12, ry, "-", fe_color(C_GRAY));
-        fe_text(c, x + 44, ry, hint_rows[i].label, fe_color(C_WHITE));
+        fe_text(c, x + label_x, ry, hint_rows[i].label, fe_color(C_WHITE));
     }
 }
 

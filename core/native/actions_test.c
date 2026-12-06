@@ -69,6 +69,25 @@ static void frame(unsigned buttons) {
 }
 static void step(int n, unsigned mask) { for (int i = 0; i < n; i++) frame(mask); }
 static void tap(unsigned mask) { step(3, mask); step(32, 0); }
+static void set_position(unsigned id, int x, int y) {
+    sh_machine_poke(0x451 + id, (uint8_t)(x >> 8)); sh_machine_poke(0x46c + id, (uint8_t)x);
+    sh_machine_poke(0x4a2 + id, (uint8_t)(y >> 8)); sh_machine_poke(0x4bd + id, (uint8_t)y);
+}
+static int pos_x(int id) { return ram()[0x451 + id] << 8 | ram()[0x46c + id]; }
+static int pos_y(int id) { return ram()[0x4a2 + id] << 8 | ram()[0x4bd + id]; }
+/* The line of leader's group: the leader, places 1-4 (as party.inc reads it). */
+static int party_line_of(unsigned leader, int out[5]) {
+    int n = 0;
+    out[n++] = (int)leader;
+    unsigned count = cart_byte(0x616a + leader);
+    if (count >= 1 && count < 0x80) out[n++] = cart_byte(0x616f + leader);
+    if (count == 2) out[n++] = cart_byte(0x6174 + leader);
+    for (unsigned place = 3; count == 2 && place <= 4; place++)
+        for (unsigned c = 0; c < 5; c++)
+            if (cart_byte(0x616a + c) == 0xff && cart_byte(0x616f + c) == leader && cart_byte(0x6174 + c) == place) out[n++] = (int)c;
+    for (int i = n; i < 5; i++) out[i] = -1;
+    return n;
+}
 static int field_idle(void) { const uint8_t *r = ram(); return r[0x51] == 2 && !r[0x88] && !r[0xc8]; }
 /* Answers the game's pages and closes the item window until the field stays idle. */
 static int settle(void) {
@@ -457,7 +476,9 @@ int main(int argc, char **argv) {
         load(&team);
         sh_machine_poke(0x616a + leader, 2);
         State full = save();
-        unavailable("beside Kazuo with a full group", &full, TEAM, 1);
+        /* A group of three takes a fourth (the party of five, party.inc). */
+        sh_shortcut(TEAM);
+        CHECK(!sh_notice(), "beside Kazuo with a group of three, Team is available (party of five)");
         load(&full);
         sh_machine_poke(0x6296 + 0, 1);
         State full_rescue = save();
@@ -467,8 +488,140 @@ int main(int argc, char **argv) {
         sh_shortcut(TEAM); step(1, 0);
         equivalence("rescue with a full group", &full_rescue, TEAM, ram()[0x55f + leader]);
     }
+    /* The party of five (core/hooks/party.inc): everyone joins the foyer's
+     * leader one by one (room $55, all five there), walks as one line, opens five Item windows, and
+     * switches and splits by the game's rules. A group of four or five
+     * keeps the leader's count 2 and marks places 3-4 as $616A = $FF,
+     * $616F = leader, $6174 = 3 or 4. */
+    {
+        load(&foyer);
+        unsigned leader = cart_byte(0x6179);
+        for (unsigned id = 0; id < 5; id++) {
+            if (id == leader || sh_party_size(id) > 1) continue;
+            for (unsigned c = 0; c < 5; c++)
+                if (c == leader || (cart_byte(0x616a + c) == 0xff && cart_byte(0x616f + c) == leader)) set_position(c, 0x78, 0x98);
+            set_position(id, 0x88, 0x98);
+            sh_machine_poke(0x55f + leader, 0);
+            sh_machine_poke(0x595 + leader, 0);
+            step(2, 0);
+            sh_shortcut(TEAM);
+            CHECK(!sh_notice(), "Team takes character %u into a group of %d", id, sh_party_size(leader));
+            for (int f = 0; f < 1200; f++) {
+                if (ram()[0xc8] && ram()[0xc9] == 4 && !ram()[0xe7]) tap(128); else frame(0);
+                if (f > 60 && field_idle()) break;
+            }
+        }
+        int size = sh_party_size(leader), extras = 0;
+        for (unsigned c = 0; c < 5; c++)
+            if (cart_byte(0x616a + c) == 0xff && cart_byte(0x616f + c) == leader && cart_byte(0x6174 + c) >= 3) extras++;
+        CHECK(size == 5 && cart_byte(0x616a + leader) == 2 && extras == 2, "all five in one group (size %d, count %u, places 3-4: %d)", size, cart_byte(0x616a + leader), extras);
+        int line[5];
+        party_line_of(leader, line);
+        /* Walk left and up: the line follows its leader tile by tile. */
+        for (int i = 0; i < 3; i++) step(16, 2);
+        for (int i = 0; i < 2; i++) step(16, 8);
+        step(40, 0);
+        int chained = 1;
+        for (int i = 1; i < 5; i++) {
+            int dx = abs(pos_x(line[i]) - pos_x(line[i - 1])), dy = abs(pos_y(line[i]) - pos_y(line[i - 1]));
+            if (dx + dy != 16) chained = 0;
+        }
+        CHECK(chained, "the five walk as one line (%d,%d %d,%d %d,%d %d,%d %d,%d)", pos_x(line[0]), pos_y(line[0]), pos_x(line[1]), pos_y(line[1]),
+              pos_x(line[2]), pos_y(line[2]), pos_x(line[3]), pos_y(line[3]), pos_x(line[4]), pos_y(line[4]));
+        settle();
+        State five = save();
+
+        /* Item: five windows; the cursor reaches places 3-4 (rows 12-19). */
+        sh_shortcut(ITEM);
+        for (int f = 0; f < 200 && !(ram()[0x88] == 8 && ram()[0x54] == 1); f++) frame(0);
+        step(10, 0);
+        CHECK(ram()[0x88] == 8 && ram()[0x8d] == 0xe0 && ram()[0x8e] == 0x07, "Item's cursor uses the five-window list ($88 %u, $54 %u, $8D %02X%02X, notice %d)",
+              ram()[0x88], ram()[0x54], ram()[0x8e], ram()[0x8d], sh_notice());
+        for (int i = 0; i < 4; i++) { step(3, 1); step(8, 0); }
+        CHECK(ram()[0x89] == 16, "Right four times reaches place 4's window (row %u)", ram()[0x89]);
+        tap(64); settle();
+
+        /* Party to the last member reverses the line, nobody moving. */
+        load(&five);
+        int before[5];
+        for (int i = 0; i < 5; i++) before[i] = pos_x(line[i]) << 16 | pos_y(line[i]);
+        sh_choose_actor(line[4]);
+        for (int f = 0; f < 600; f++) { frame(0); if (f > 30 && field_idle()) break; }
+        int after[5], same = 1;
+        party_line_of(line[4], after);
+        for (int i = 0; i < 5; i++) {
+            if (after[i] != line[4 - i]) same = 0;
+            if ((pos_x(line[i]) << 16 | pos_y(line[i])) != before[i]) same = 0;
+        }
+        CHECK(cart_byte(0x6179) == (unsigned)line[4] && same, "Party to the last member reverses the line in place");
+
+        /* Party to a middle member: it trades tiles and places with the leader. */
+        load(&five);
+        sh_choose_actor(line[2]);
+        for (int f = 0; f < 600; f++) { frame(0); if (f > 30 && field_idle()) break; }
+        party_line_of(line[2], after);
+        CHECK(after[0] == line[2] && after[2] == line[0] && after[1] == line[1] && after[3] == line[3] && after[4] == line[4] &&
+              (pos_x(line[2]) << 16 | pos_y(line[2])) == before[0] && (pos_x(line[0]) << 16 | pos_y(line[0])) == before[2],
+              "Party to place 2 trades tiles and places with the leader");
+
+        /* Team facing nobody: the leader leaves; the rest follow place 1. */
+        load(&five);
+        tap(128); wait_cursor(1); for (int i = 0; i < 3; i++) tap(4); tap(128);
+        for (int f = 0; f < 1200; f++) {
+            if (ram()[0xc8] && ram()[0xc9] == 4 && !ram()[0xe7]) tap(128); else frame(0);
+            if (f > 60 && field_idle()) break;
+        }
+        CHECK(sh_party_size(leader) == 1 && sh_party_size(line[1]) == 4 && cart_byte(0x616a + line[1]) == 2,
+              "Team facing nobody: the leader alone, four follow place 1 (%d, %d)", sh_party_size(leader), sh_party_size(line[1]));
+    }
+
     if (foyer_team) unavailable("foyer", &foyer, TEAM, 1);
     if (hall_team) unavailable("hall", &hall, TEAM, 1);
+
+    /* Cheats (core/hooks/cheats.inc). Each is off by default and changes
+     * nothing until turned on. */
+    {
+        load(&foyer);
+        unsigned leader = cart_byte(0x6179), from = ram()[0x4b];
+        /* Teleport: the game's own door transition takes the party there. */
+        unsigned target = from == 0x0d ? 0x01 : 0x0d;
+        CHECK(sh_cheat_warp(target), "teleport accepted in the field");
+        int arrived = 0;
+        for (int f = 0; f < 400 && !arrived; f++) {
+            step(1, 0);
+            arrived = ram()[0x51] == 2 && ram()[0x4b] == target;
+        }
+        CHECK(arrived && cart_byte(0x61fd + leader) == target, "teleport from room %02X to room %02X (now %02X, mode %u)", from, target, ram()[0x4b], ram()[0x51]);
+        step(60, 0);
+        CHECK(ram()[0x51] == 2 && ram()[0x4b] == target, "the field runs on in the new room");
+        CHECK(!sh_cheat_warp(0x60), "teleport refuses a room past the table");
+
+        load(&foyer);
+        sh_machine_poke(0x6194 + leader, 10);
+        sh_machine_poke(0x617d, 0);
+        sh_machine_poke(0x6e3, 0xff);
+        sh_cheats(1 | 2);
+        step(2, 0);
+        CHECK(cart_byte(0x6194 + leader) == cart_byte(0x619e + leader), "infinite HP refills the leader");
+        CHECK(cart_byte(0x617d) >= 0x40 && ram()[0x6e3] == 2 && ram()[0x51] == 2, "no random battles keeps both countdowns from running out");
+        sh_cheats(0);
+
+        load(&foyer);
+        sh_machine_poke(0x625a + leader, 0);
+        CHECK(sh_cheat_give(5) && cart_byte(0x625a + leader) == 5, "Give item fills the leader's first carry slot");
+        CHECK(sh_cheat_give(6) && cart_byte(0x625f + leader) == 6, "then the second");
+        /* A weapon goes to the weapon slot: Move cannot take one out of a
+         * carry slot (owner report, December 6, 2026). */
+        CHECK(sh_cheat_give(0x34) && cart_byte(0x6264 + leader) == 0x34 && cart_byte(0x625a + leader) == 5 && cart_byte(0x625f + leader) == 6,
+              "Give item puts a weapon in the weapon slot, not a carry slot");
+
+        load(&foyer);
+        static Snapshot a, b;
+        route_idle(&foyer, &a);
+        sh_cheats(0);
+        route_idle(&foyer, &b);
+        CHECK(!memcmp(a.ram, b.ram, 2048) && !memcmp(a.cart, b.cart, 8192), "with every cheat off, nothing changes");
+    }
 
     if (miss_path) {
         int n = sh_machine_miss_write(miss_path);
