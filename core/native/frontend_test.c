@@ -679,6 +679,8 @@ int main(int argc, char **argv) {
         CHECK(!memcmp(before_bat, after_bat, sizeof(before_bat)), "Reset keeps the battery RAM");
         host(400);
         CHECK(fe_menu_title() && sh_machine_ram()[0x50] == 0 && sh_machine_ram()[0x51] == 1, "Reset reaches the title and its menu");
+        char quick_msg[160];
+        CHECK(fe_slot_load(0, quick_msg, sizeof(quick_msg)) && !fe_menu_open(), "a quick load at the title closes the title menu: %s", quick_msg);
         fe_menu_hide();
         sh_machine_restore(foyer, foyer_len, error, sizeof(error));
         pad(FE_PAD_START);
@@ -1160,6 +1162,30 @@ int main(int argc, char **argv) {
     FeSettings kept = fe.s;
     fe_shutdown();
     CHECK(fe_init(&config, error, sizeof(error)) && !memcmp(&kept, &fe.s, sizeof(kept)), "settings survive a restart");
+    CHECK(!fe_first_start(), "a settings file of the game's own is no first start");
+    /* A settings file the game did not write (RecompLauncher's settings page
+     * writes one before the first start): still a first start, Modern apart
+     * from the settings the file names. */
+    {
+        char foreign[1200];
+        snprintf(foreign, sizeof(foreign), "%s/foreign", data_dir);
+        sh_mkdir(foreign);
+        snprintf(path, sizeof(path), "%s/settings.ini", foreign);
+        f = sh_fopen(path, "wb");
+        if (f) { fputs("display_mode=0\nvolume=5\n", f); fclose(f); }
+        FeConfig foreign_config = config;
+        foreign_config.data_dir = foreign;
+        fe_shutdown();
+        CHECK(fe_init(&foreign_config, error, sizeof(error)) && fe_first_start(), "a file without a version line is a first start");
+        fe_first_start_preset();
+        CHECK(fe.s.display_mode == 0 && fe.s.volume == 5 && fe.s.lighting && fe.s.item_menu && fe.s.font == 1,
+              "the first start is Modern but keeps the file's settings");
+        fe_shutdown();
+        CHECK(fe_init(&foreign_config, error, sizeof(error)) && !fe_first_start() && fe.s.display_mode == 0 && fe.s.lighting,
+              "after the first start the file is the game's own");
+        fe_shutdown();
+        CHECK(fe_init(&config, error, sizeof(error)), "back to the test's data folder");
+    }
     /* Cheats: hidden until Gameplay, Cheats is Shown; then a sixth tab whose
      * toggles reach the game, Give item, and a mark on saves. */
     fe_settings_default(&fe.s);

@@ -41,14 +41,18 @@
       "defaults": { "fullscreen": "0" }
     },
     {
-      "id": "display_mode", "label": "Display mode", "group": "Display", "help": "Wide fills the sides and adds the Life and Tool panels.",
-      "choices": [{ "label": "Original 4:3", "set": { "display_mode": "0" } }, { "label": "Wide", "set": { "display_mode": "1" } }],
-      "defaults": { "display_mode": "0" }
+      "id": "aspect", "label": "Aspect ratio", "group": "Display", "help": "Widescreen draws the rest of the room and adds the side panels. Ultrawide spreads the panels to the edges.",
+      "choices": [
+        { "label": "4:3", "set": { "display_mode": "0", "safe_full": "0" } },
+        { "label": "Widescreen", "set": { "display_mode": "1", "safe_full": "0" } },
+        { "label": "Ultrawide", "set": { "display_mode": "1", "safe_full": "1" } }
+      ],
+      "defaults": { "display_mode": "1", "safe_full": "0" }
     },
     {
-      "id": "scaling", "label": "Scaling", "group": "Display", "help": "Integer keeps every pixel even.",
-      "choices": [{ "label": "Fit", "set": { "integer_scale": "0" } }, { "label": "Integer", "set": { "integer_scale": "1" } }],
-      "defaults": { "integer_scale": "1" }
+      "id": "crt", "label": "CRT", "group": "Display", "help": "A CRT look over the game and its panels.",
+      "choices": [{ "label": "Off", "set": { "crt": "0" } }, { "label": "On", "set": { "crt": "1" } }],
+      "defaults": { "crt": "0" }
     },
     {
       "id": "volume", "label": "Volume", "group": "Audio", "help": "Game volume.",

@@ -165,11 +165,33 @@ int fe_battle_intro_field(void) { return fe_battle_intro() && st.intro_phase == 
 int fe_battle_intro_before(void) { return fe_battle_intro() && st.intro_phase < 2; }
 void fe_battle_intro_reset(void) { st.battle_intro = 0; st.intro_last_mode = -1; st.intro_phase = 0; }
 
-/* No settings file yet: the window starts with the Modern preset (main.c). */
+/* Does the settings file name this key ("key=" at a line's start)? */
+static int settings_file_names(const char *key) {
+    FILE *f = sh_fopen(fe.settings_path, "rb");
+    if (!f) return 0;
+    char line[256];
+    size_t n = strlen(key);
+    int found = 0;
+    while (!found && fgets(line, sizeof(line), f))
+        found = !strncmp(line, key, n) && line[n] == '=';
+    fclose(f);
+    return found;
+}
+
+/* No settings file of the game's own yet: the window starts with the Modern
+ * preset (main.c). A file the game did not write (it has no "version" line),
+ * such as the settings RecompLauncher's page writes before the first start,
+ * still counts as a first start, and keeps the settings it names. */
 int fe_first_start(void) { return st.first_start; }
 void fe_first_start_preset(void) {
     if (!st.first_start) return;
-    fe_settings_preset(&fe.s, FE_PRESET_MODERN);
+    FeSettings modern = fe.s;
+    fe_settings_preset(&modern, FE_PRESET_MODERN);
+    for (int i = 0; i < fe_setting_field_count; i++) {
+        const FeSettingField *d = &fe_setting_fields[i];
+        int *to = (int *)((char *)&fe.s + d->offset), *from = (int *)((char *)&modern + d->offset);
+        if (*to != *from && !settings_file_names(d->key)) *to = *from;
+    }
     fe_settings_changed();
 }
 
@@ -372,6 +394,9 @@ int fe_slot_load(int slot, char *message, size_t message_len) {
     if (!ok) { snprintf(message, message_len, "%s: %s", name, error); return 0; }
     uint8_t record[FE_MAP_RECORD];
     fe_map_record_set(slot_record(slot, record) ? record : NULL);
+    /* A load at the title by another way than the title menu (quick load)
+     * leaves the title: so does its menu. A state at the title brings it back. */
+    if (fe_menu_title()) fe_menu_hide();
     st.cheated = fe_slot_info(slot)->cheats;
     fe_battle_reset();
     fe_inventory_reset();
@@ -1457,9 +1482,7 @@ int fe_init(const FeConfig *cfg, char *error, size_t error_len) {
         fe_map_record_open(map_path);
     } else fe_map_record_open(NULL);
     char message[200];
-    FILE *had = sh_fopen(fe.settings_path, "rb");
-    st.first_start = !had;
-    if (had) fclose(had);
+    st.first_start = !settings_file_names("version");
     fe_settings_load(fe.settings_path, &fe.s, message, sizeof(message));
     if (message[0]) fe_notice(message);
     st.last_volume = fe.s.volume;

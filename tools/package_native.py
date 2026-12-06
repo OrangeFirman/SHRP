@@ -131,6 +131,7 @@ shutil.copyfile(ROOT / "recomplauncher.json", OUT / "recomplauncher.json")
 
 1. Get the English patch: https://www.zophar.net/translations/nes/english/sweet-home.html
    Choose Patch 1.00 by Gaijin Productions and put SH100.IPS beside your Sweet Home (J) ROM.
+   (Skip this if your ROM is already in English.)
 2. Run SweetHomeLauncher.exe, click "Choose game folder" and pick that folder.
 3. Click Play. The first time, the game is built on this computer from your files
    (a minute or two). Later launches start straight away.

@@ -55,7 +55,7 @@ Both versions now run 100% compiled in all four suites, with no interpreted addr
 | --- | --- | --- |
 | `sweet-home-test --golden tests/fixtures/frames.json` | 75 of 75, 14 golden frames | 75 of 75, 14 golden frames (`frames-original.json`) |
 | `sweet-home-actions-test` | 420 | 420 |
-| `sweet-home-frontend-test --fixture tests/fixtures/menu-captures.txt` | 674, 326 captures | 674, 326 captures |
+| `sweet-home-frontend-test --fixture tests/fixtures/menu-captures.txt` | 680, 326 captures | 680, 326 captures |
 | `sweet-home-layout-test --fixture tests/fixtures/layout-captures.txt` | 938, 116 captures | 938, 116 captures |
 
 All of them pass with zero failures (December 6, 2026). The game executable checks at boot that it was compiled from the version it loads (`cyc_native_prg_hash`). The launcher tests build and start the original when a dump of it is in `roms/`, which is never committed.

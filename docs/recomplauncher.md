@@ -16,7 +16,7 @@ Nothing changes in what a release ships. RecompLauncher's own model for a recomp
 | `prepare.done` | `{data}/builds/ready.txt`, written when a build is installed and removed when one starts. |
 | `start` (Play) | `SweetHomeLauncher.exe --cli --data-dir {data} --rom … --ips=…`: verify, then start the cached game (building first if it is missing). |
 | `saves` | `{data}/battery`, `{data}/states`, `{data}/settings.ini`. RecompLauncher backs these up after each session and, for players who sign in, can sync them to their account. |
-| `config` and `settings` | A few of the game's own settings from `settings.ini` (window, display mode, scaling, volume, button labels, text speed), with the in-game menu's labels and help text. Everything stays in the in-game menu too. |
+| `config` and `settings` | A few of the game's own settings from `settings.ini` (window, aspect ratio, CRT, volume, button labels, text speed), with the in-game menu's labels and help text. Everything stays in the in-game menu too. |
 | `folders`, `actions` | The logs folder, with an "Open Logs Folder" button. |
 | `exit_codes` | The launcher's `--cli` codes 1 (files refused), 3 (build failed), 4 (could not start). |
 
