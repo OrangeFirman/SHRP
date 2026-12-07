@@ -311,7 +311,7 @@ int fe_find_windows(int gx, int gy, FeBox *out, int max) {
     /* Everything differs: darkness or loading, not windows. The Item
      * command's windows of a group of four or five cover most of the
      * picture, so while it is open only nearly everything counts. */
-    int items = ram[0x51] == 4 && ram[0x53] == 1;
+    int items = ram[0x50] == 1 && ram[0x51] == 4 && ram[0x53] == 1;
     if (!count || count * 100 > cells * (items ? 95 : 60)) return 0;
     for (int j = 0; j < CH; j++)
         for (int i = 0; i < CW; i++)

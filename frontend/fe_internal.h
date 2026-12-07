@@ -264,8 +264,8 @@ int fe_map_unlock_all(void);
 const char *fe_item_name(int item, char *out, size_t len);
 /* The patch's tiles as text, two-letter tiles spelled out (font.c). */
 int fe_tiles_text(const uint8_t *tiles, int n, char *out, size_t len);
-/* The game runs JMN and TheSiege's translation: tiles $D9 and $F7 are "cl"
- * and "ri", not '.' and '+' (font.c). */
+/* The game runs JMN and TheSiege's translation: tiles $D9 and $F7 draw
+ * "chi" together, not '.' and '+' (font.c). */
 int fe_siege(void);
 int  fe_slot_save(int slot, char *message, size_t message_len);
 int  fe_slot_load(int slot, char *message, size_t message_len);

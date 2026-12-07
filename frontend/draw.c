@@ -97,7 +97,7 @@ void fe_glyph(FeCanvas *c, int x, int y, int glyph, uint32_t color) {
 }
 
 /* ASCII to the patched font's tile numbers. Negative values are our glyphs.
- * JMN and TheSiege's translation has "cl" and "ri" at $D9 and $F7: its
+ * JMN and TheSiege's translation draws "chi" with $D9 and $F7: its
  * period is $A4, and '+' is our own glyph. */
 static int tile_for(unsigned char ch) {
     if (fe_siege() && ch == '.') return 0xa4;

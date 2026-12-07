@@ -198,8 +198,9 @@ static const Art thin_narrow[] = {
 /* Tiles $A0-$FF: the character each one shows, or 0 (a two-letter tile, or
  * not a letter). '~' is the three-dot ellipsis. $CD is the patch's "i" that
  * joins the "ght" pair ($F9 $FA), as in "Lighter". JMN and TheSiege's
- * translation keeps this layout but for two tiles: $D9 is "cl" (here '.')
- * and $F7 "ri" (here '+'); build() changes them for it. */
+ * translation keeps this layout but for two tiles: $D9 and $F7 together
+ * draw "chi" (Taguchi's name, the only text that uses them), where Patch
+ * 1.00 has '.' and '+'; build() changes them for it. */
 static char single[96] = {
     'A', 'B', 'C', 'D', '.', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',     /* $A0 */
     'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'E', 'a', 'b', 'c', 'd', 'e', 'f',     /* $B0 */
@@ -264,8 +265,8 @@ int fe_tiles_text(const uint8_t *tiles, int n, char *out, size_t len) {
         char one[2] = {t >= 0xa0 ? single[t - 0xa0] : 0, 0};
         const char *add = one[0] ? one : "?";
         for (size_t p = 0; p < sizeof(pairs) / sizeof(pairs[0]); p++) if (pairs[p].tile == t) add = pairs[p].text;
-        if (siege && t == 0xd9) add = "cl";
-        if (siege && t == 0xf7) add = "ri";
+        if (siege && t == 0xd9) add = "ch";
+        if (siege && t == 0xf7) add = "i";
         for (; *add && k + 1 < len; add++) out[k++] = *add;
     }
     out[k] = 0;
@@ -308,15 +309,16 @@ static void build_style(int s) {
     store(glyph[s][0xf9 - 0xa0], ght, 0);
     store(glyph[s][0xfa - 0xa0], ght, 1);
     for (size_t k = 0; k < sizeof(pairs) / sizeof(pairs[0]); k++) replaced[pairs[k] - 0xa0] = 1;
-    if (built_siege) {   /* JMN and TheSiege's "cl" and "ri" */
-        const Art *c = N('c'), *r = N('r');
-        uint16_t cl[8] = {0}, ri[8] = {0};
-        int cw = art_width(c), rw = art_width(r), lw = art_width(l);
-        int cx = (8 - (cw + 1 + lw)) / 2, rx = (8 - (rw + 1 + iw)) / 2;
-        stamp(cl, c, cx > 0 ? cx : 0); stamp(cl, l, (cx > 0 ? cx : 0) + cw + 1);
-        stamp(ri, r, rx > 0 ? rx : 0); stamp(ri, i, (rx > 0 ? rx : 0) + rw + 1);
-        store(glyph[s][0xd9 - 0xa0], cl, 0);
-        store(glyph[s][0xf7 - 0xa0], ri, 0);
+    if (built_siege) {   /* JMN and TheSiege's "chi" over two tiles, as "ght" */
+        const Art *c = N('c'), *hh = N('h');
+        uint16_t chi[8] = {0};
+        int total = art_width(c) + 1 + art_width(hh) + 1 + iw, x = (16 - total) / 2;
+        if (x < 0) x = 0;
+        stamp(chi, c, x); x += art_width(c) + 1;
+        stamp(chi, hh, x); x += art_width(hh) + 1;
+        stamp(chi, i, x);
+        store(glyph[s][0xd9 - 0xa0], chi, 0);
+        store(glyph[s][0xf7 - 0xa0], chi, 1);
         replaced[0xd9 - 0xa0] = replaced[0xf7 - 0xa0] = 1;
     }
     /* The front end's own punctuation (draw.c), in the same style. */

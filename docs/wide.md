@@ -122,7 +122,7 @@ Sweet Home draws all of its own interface (command lists, dialogue, Life, Items,
 Life and Tool are drawn in the game's window style, with the font from the player's ROM, on their own canvas at the UI scale (the world scale, or one step larger with UI scale Large, where that fits).
 
 - **Life:** each character's name (the game's name tiles), current/maximum HP, and a bar that is green, yellow below half and red below a quarter. The active character is shown in light blue.
-- **Tool:** each character's carried items and equipped weapon (orange), drawn with the item-name tiles from the ROM's own dictionary (PRG `$33E49`; both Wood IDs share one entry).
+- **Tool:** each character's carried items and equipped weapon (orange), drawn with the item-name tiles from the ROM's own dictionary, found through the game's pointer table by item id (bank $0C `$8380`, read at `$0F:C4EE`).
 - The data is read from cartridge RAM at the frame boundary: names `$6128`, HP `$6194`/`$619E`, items `$6255`, active `$6179`. Nothing is written.
 
 ## Control hints

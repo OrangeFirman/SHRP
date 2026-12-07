@@ -507,7 +507,23 @@ int main(int argc, char **argv) {
         free(title);
         fe_menu_hide();
     }
-    for (unsigned fr = 356; fr <= 6590; fr++) sh_machine_frame(opening(fr));
+    int prologue_items = 0;
+    for (unsigned fr = 356; fr <= 6590; fr++) {
+        sh_machine_frame(opening(fr));
+        if (sh_machine_ram()[0x50] == 0 && fe_inventory_state() != 0) prologue_items++;
+    }
+    /* The prologue runs mode 4 too, with $53 = 1 as one of its own steps. */
+    CHECK(!prologue_items, "the item panel stays shut through the prologue (%d frames)", prologue_items);
+    {
+        uint8_t bat[8192], text[64] = {0};
+        char name[32];
+        int len = 0;
+        sh_machine_battery(bat);
+        while (len < 6 && bat[0x128 + 2 * 6 + len] != 0xff) { text[len] = bat[0x128 + 2 * 6 + len]; len++; }
+        fe_tiles_text(text, len, name, sizeof(name));
+        if (route_siege()) CHECK(!strcmp(name, "Taguchi"), "TheSiege's two-tile \"chi\": the third name reads %s", name);
+    }
+
     uint8_t *foyer;
     size_t foyer_len;
     sh_machine_save(&foyer, &foyer_len, error, sizeof(error));

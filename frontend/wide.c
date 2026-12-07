@@ -12,27 +12,27 @@
 #include "layout/layout.h"
 #include "machine.h"
 
-/* ---- Item names: the translation's dictionary, as tile strings ---- */
-#define ITEM_DICT 0x33E49
-#define ITEM_DICT_END 0x33FDB
+/* ---- Item names: the translation's dictionary, as tile strings ----
+ * The game finds an item's name through a table of pointers indexed by the
+ * item id ($0F:C4EE reads $8380 + 2 * id with bank $0C mapped), not by the
+ * dictionary's order: TheSiege's translation reorders the strings. */
+#define ITEM_BANK (0x0Cu * 0x4000u)
+#define ITEM_POINTERS 0x0380u
 #define ITEMS 0x48
 static uint8_t item_tiles[ITEMS][16], item_len[ITEMS];
 
 void fe_items_load(const uint8_t *image, size_t len) {
     memset(item_len, 0, sizeof(item_len));
-    if (len < 16 + ITEM_DICT_END) return;
-    const uint8_t *d = image + 16 + ITEM_DICT;
-    int count = 1, start = 0;   /* entry 0 is "no item" */
-    for (int end = 0; end < ITEM_DICT_END - ITEM_DICT && count < ITEMS; end++) {
-        if (d[end] != 0xff) continue;
-        if (end > start) {
-            int n = end - start > 16 ? 16 : end - start;
-            for (int i = 0; i < n; i++) item_tiles[count][i] = (uint8_t)(d[start + i] + 0xa0);
-            item_len[count++] = (uint8_t)n;
-            /* Both Wood IDs ($0B, $0C) share one entry. */
-            if (count == 0x0c && count < ITEMS) { memcpy(item_tiles[count], item_tiles[count - 1], 16); item_len[count] = item_len[count - 1]; count++; }
+    if (len < 16 + ITEM_BANK + 0x4000u) return;
+    const uint8_t *bank = image + 16 + ITEM_BANK;
+    for (int id = 1; id < ITEMS; id++) {   /* id 0 is "no item" */
+        unsigned at = (bank[ITEM_POINTERS + 2 * id] | bank[ITEM_POINTERS + 2 * id + 1] << 8) - 0x8000u;
+        int n = 0;
+        while (at + n < 0x4000u && bank[at + n] != 0xff && n < 16) {
+            item_tiles[id][n] = (uint8_t)(bank[at + n] + 0xa0);
+            n++;
         }
-        start = end + 1;
+        item_len[id] = (uint8_t)n;
     }
 }
 

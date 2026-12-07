@@ -64,7 +64,9 @@ static struct {
 
 /* ---- The game's state ---- */
 
-static int item_open(const uint8_t *r) { return r[0x51] == 4 && r[0x53] == 1; }
+/* In game ($50 = 1): the prologue before it also runs mode 4, with $53 as
+ * its own sub-step (symbols/routines.md). */
+static int item_open(const uint8_t *r) { return r[0x50] == 1 && r[0x51] == 4 && r[0x53] == 1; }
 
 /* The game's cursor list is live: $88 holds the last item window the game
  * opened. Step 0 opens the first character's window as window 5, the second
