@@ -1,16 +1,29 @@
 {
   "name": "Sweet Home",
   "prgBytes": 262144,
-  "patchSha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
-  "patch": {
-    "name": "Patch 1.00",
-    "author": "Gaijin Productions (Musashi) and Suicidal Translations (Ataru)",
-    "file": "SH100.IPS",
-    "url": "https://www.zophar.net/translations/nes/english/sweet-home.html",
-    "redistribution": "Permission unconfirmed. User supplied."
-  },
+  "patches": [
+    {
+      "id": "gaijin",
+      "name": "Patch 1.00",
+      "author": "Gaijin Productions (Musashi) and Suicidal Translations (Ataru)",
+      "file": "SH100.IPS",
+      "url": "https://www.zophar.net/translations/nes/english/sweet-home.html",
+      "redistribution": "Permission unconfirmed. User supplied.",
+      "sha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f"
+    },
+    {
+      "id": "siege",
+      "name": "English translation 2.0",
+      "author": "JMN and TheSiege",
+      "file": "an .ips file of any name (identified by its hash)",
+      "url": "https://romhack.ing/database/content/entry/_tNw5JQBNs8FWu0CB4w6/sweet-home-english-translation",
+      "redistribution": "Permission unconfirmed. User supplied.",
+      "sha256": "e2c765ea817fa6f661730d387a6706de519c225b6cb1485ca2f991614122e404",
+      "knownIssue": "Its page warns that the game crashes if the statues are examined before Mamiya is first confronted (docs/versions.md)."
+    }
+  ],
   "saveId": "014339aa63430b45",
-  "saveIdReason": "Battery saves are named after the first version's patched PRG hash (as in 0.1 to 0.3) for every version, so a save carries over when a player changes dump. Both versions keep the same 8 KiB save RAM layout (docs/versions.md).",
+  "saveIdReason": "Battery saves are named after the first version's patched PRG hash (as in 0.1 to 0.3) for every version, so a save carries over when a player changes dump or translation. Every version keeps the same 8 KiB save RAM layout (docs/versions.md).",
   "nesrecomp": "92b034d4628f10bd157810bd98602e23b289e19e",
   "versions": [
     {
@@ -18,6 +31,8 @@
       "name": "the mapper 2 conversion ([hM02])",
       "sourceFileSha256": "947883862122f0c307e10565103e3380bdc8c0adb7e69bcac51b7a138ca83a3d",
       "sourcePrgSha256": "2db74ca871480de10026ad58e944d786ea1ffb6507326a522eda0cacaecc18c1",
+      "patch": "gaijin",
+      "patchSha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
       "patchedPrgSha256": "014339aa63430b4509b501747d0f8dd9575423a2a3a8fd55edd7aa4a5b9bf91a",
       "sourceHeader": "4e45531a100022000000000000000000",
       "runtimeHeader": "4e45531a100022000100000000000000",
@@ -32,7 +47,41 @@
       "name": "the original cartridge (MMC1)",
       "sourceFileSha256": "4ab0f043d4d0bdad1fd99bfd346c74fd086161909beae78db85635124d152e48",
       "sourcePrgSha256": "1dbd78445b76b3102491ff3f5cae47d21c47f674e201d75d96f1ea42499fced4",
+      "patch": "gaijin",
+      "patchSha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
       "patchedPrgSha256": "f51c90fd62c9f46ae40bac0679738a8bd7596a93adee84f53e121d7670c9089c",
+      "sourceHeader": "4e45531a100012080000700700000001",
+      "runtimeHeader": "4e45531a100012000100000000000000",
+      "mapper": 1,
+      "mapperEvidence": "From the code: the reset at $C024 writes $80 to all four MMC1 registers, $C051 sets control $0E (PRG mode 3: $8000 switched, $C000 fixed to bank 15) through the serial routine at $F10A, every bank switch is five serial writes to $E000 at $F0F4, and $F108 writes the cached control byte $FD (mirroring) where the mapper 2 conversion writes $42FE/$42FF. The file's NES 2.0 header also says mapper 1. The PRG differs from the mapper 2 conversion in 84 bytes: 21 bytes of bank 10 text that Patch 1.00 overwrites, and 63 bytes of the fixed bank's MMC1 serial bank writes and MMC1 resets (docs/versions.md).",
+      "mirroring": "Set by the MMC1 control register.",
+      "prgNvramBytes": 8192,
+      "headerReason": "NES 2.0 written as iNES 1.0: mapper 1 with battery, and byte 8 declares one 8 KiB PRG RAM unit, as for the mapper 2 version."
+    },
+    {
+      "id": "hm02-siege",
+      "name": "the mapper 2 conversion ([hM02]) with JMN and TheSiege's translation",
+      "sourceFileSha256": "947883862122f0c307e10565103e3380bdc8c0adb7e69bcac51b7a138ca83a3d",
+      "sourcePrgSha256": "2db74ca871480de10026ad58e944d786ea1ffb6507326a522eda0cacaecc18c1",
+      "patch": "siege",
+      "patchSha256": "e2c765ea817fa6f661730d387a6706de519c225b6cb1485ca2f991614122e404",
+      "patchedPrgSha256": "6bd636d124ace94304b5863362cc8ce2b87231d10bc890b967c2e8f1a6617b86",
+      "sourceHeader": "4e45531a100022000000000000000000",
+      "runtimeHeader": "4e45531a100022000100000000000000",
+      "mapper": 2,
+      "mapperEvidence": "On the opening route, writes of 0 through 14 to $E000 selected those 16 KiB banks at $8000 while $C000 stayed mapped to bank 15.",
+      "mirroring": "Header claims horizontal. The fixed bank at $F108 also writes $42FE/$42FF to select CIRAM mapping at runtime.",
+      "prgNvramBytes": 8192,
+      "headerReason": "Byte 8 declares one 8 KiB unit. The supplied header sets the battery flag but NESRecomp allocates no RAM for mapper 2 when byte 8 is zero."
+    },
+    {
+      "id": "original-siege",
+      "name": "the original cartridge (MMC1) with JMN and TheSiege's translation",
+      "sourceFileSha256": "4ab0f043d4d0bdad1fd99bfd346c74fd086161909beae78db85635124d152e48",
+      "sourcePrgSha256": "1dbd78445b76b3102491ff3f5cae47d21c47f674e201d75d96f1ea42499fced4",
+      "patch": "siege",
+      "patchSha256": "e2c765ea817fa6f661730d387a6706de519c225b6cb1485ca2f991614122e404",
+      "patchedPrgSha256": "2bf6ce1f81b903ffc21d270e2ff21871d8a8e4f94db77119f82f800cdede3429",
       "sourceHeader": "4e45531a100012080000700700000001",
       "runtimeHeader": "4e45531a100012000100000000000000",
       "mapper": 1,

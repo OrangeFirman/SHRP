@@ -241,6 +241,9 @@ void sh_forget_files(Launcher *l) {
 
 /* ------------------------------------------------------------ the inputs */
 
+/* The first supported ROM and IPS in the folder, by name. With both
+ * translations there, that is SH100.IPS; the IPS field's Browse picks the
+ * other. */
 int sh_pick_folder(Launcher *l, const wchar_t *folder, wchar_t *error, size_t error_len) {
     static const wchar_t *patterns[] = {L"*.nes", L"*.ips"};
     wchar_t found[2][MAX_PATH] = {{0}}, pattern[MAX_PATH], path[MAX_PATH];
@@ -274,7 +277,7 @@ int sh_pick_folder(Launcher *l, const wchar_t *folder, wchar_t *error, size_t er
         return 1;
     }
     if (!found[1][0]) {
-        _snwprintf(error, error_len, L"The English patch is not in that folder. Get Patch 1.00 by Gaijin Productions, extract SH100.IPS and place it beside your ROM.");
+        _snwprintf(error, error_len, L"The English patch is not in that folder. Get Patch 1.00 by Gaijin Productions, extract SH100.IPS and place it beside your ROM (JMN and TheSiege's translation 2.0 works too).");
         wcscpy(l->rom, found[0]);
         return 0;
     }
@@ -334,7 +337,7 @@ static int prepare(Launcher *l, ShCartridge *cart, wchar_t *message, size_t mess
     if (sh_rom_kind(rom, rom_len) == 1) {
         if (!l->ips[0]) {
             free(rom);
-            _snwprintf(message, message_len, L"Now choose the English patch, SH100.IPS from Patch 1.00 by Gaijin Productions. Get it from Zophar's Domain.");
+            _snwprintf(message, message_len, L"Now choose the English patch: SH100.IPS from Patch 1.00 by Gaijin Productions (from Zophar's Domain), or JMN and TheSiege's translation 2.0.");
             return 0;
         }
         if (!(ips = read_all(l->ips, &ips_len, 1u << 20))) {

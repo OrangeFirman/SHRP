@@ -2,23 +2,25 @@
  * Mirrors the removed browser player's cartridge.mjs: accept any dump whose
  * PRG matches one of the supported versions in roms/manifest.json, normalize
  * the header in memory, verify and apply the IPS, then verify the patched
- * PRG. A dump that already carries the patch needs no IPS. Nothing here
- * writes a file. */
+ * PRG. A version is a dump with one translation: the same dump takes either
+ * supported IPS, and the IPS decides the version. A dump that already
+ * carries a translation needs no IPS. Nothing here writes a file. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 #define SH_PRG_BYTES 262144u
 #define SH_IMAGE_BYTES (16u + SH_PRG_BYTES)
-#define SH_MAX_VERSIONS 2
+#define SH_MAX_VERSIONS 4
 
 /* One supported version of the game (roms/manifest.json, "versions"). */
 typedef struct {
-    const char *id;            /* "hm02", "original" */
+    const char *id;            /* "hm02", "original", "hm02-siege", "original-siege" */
     const char *name;          /* for messages and logs */
     const char *source_prg;    /* SHA-256 of the untranslated PRG */
     const char *patched_prg;   /* SHA-256 of the translated PRG: what a build is made from */
     const char *header;        /* the iNES header used in memory, hex */
+    const char *patch;         /* SHA-256 of the IPS that translates it */
 } ShVersion;
 
 int sh_version_count(void);
@@ -39,14 +41,15 @@ typedef struct {
 } ShCartridge;
 
 /* Returns 1 and fills out->image on success; 0 with out->error set. The IPS
- * may be NULL when the ROM is already translated; it is ignored then. */
+ * may be NULL when the ROM is already translated; it is ignored then. An
+ * untranslated dump becomes the version of that dump the IPS belongs to. */
 int sh_prepare(const uint8_t *rom, size_t rom_len, const uint8_t *ips, size_t ips_len, ShCartridge *out);
 
 /* For choosing files in a folder. sh_rom_kind: 0 not supported, 1 a
  * supported untranslated dump (needs the IPS), 2 already translated. */
 int sh_rom_kind(const uint8_t *rom, size_t rom_len);
 int sh_source_matches(const uint8_t *rom, size_t rom_len);   /* sh_rom_kind != 0 */
-int sh_patch_matches(const uint8_t *ips, size_t ips_len);
+int sh_patch_matches(const uint8_t *ips, size_t ips_len);   /* any supported translation */
 
 /* Exposed for unit tests. Returns 1 on success, 0 with error set. */
 int sh_apply_ips(uint8_t *image, size_t image_len, const uint8_t *patch, size_t patch_len, char *error, size_t error_len);

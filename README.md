@@ -12,12 +12,13 @@ The release ships no game code. The launcher verifies your files, recompiles the
 
 - Your own dump of *Sweet Home (J)*: the original cartridge dump (MMC1) or the dump converted to mapper 2 (GoodNES tag `[hM02]`), whatever its header or file name. Each is recompiled from your own bytes ([docs/versions.md](docs/versions.md)).
 - The English translation patch, unless your ROM already has it applied: [Sweet Home on Zophar's Domain](https://www.zophar.net/translations/nes/english/sweet-home.html). Choose **Patch 1.00** by Gaijin Productions, extract `SH100.IPS` and put it beside the `.nes` file. The launcher applies it in memory and never changes either file. A ROM that already carries Patch 1.00 needs no patch file.
+- Or JMN and TheSiege's English translation 2.0 (2017), a newer and more faithful script: use its `.ips` in place of `SH100.IPS`. Its own page warns that the game crashes if you examine the statues before your first confrontation with Mamiya ([docs/versions.md](docs/versions.md)).
 
 ## Play
 
 Unzip the release and open `SweetHomeLauncher.exe` (keep the `files` folder beside it). Click **Choose game folder**, pick the folder with the ROM and the IPS, then **Play**. The first launch builds the game on your PC (one to two minutes). Later launches start it straight away. Saves, settings and the build cache live in `%LOCALAPPDATA%\SweetHomeRecomp`. To show your own picture in the launcher, put `cover.png` or `cover.jpg` beside your ROM.
 
-With [RecompLauncher](https://recomplauncher.com), install SHRP there, pick your ROM and `SH100.IPS` on its setup screen (skip the patch if your ROM is already in English) and press Play: it runs the same local build. Saves, settings and the build then live in the game's `recompdata` folder in RecompLauncher's library ([docs/recomplauncher.md](docs/recomplauncher.md)).
+With [RecompLauncher](https://recomplauncher.com), install SHRP there, pick your ROM and `SH100.IPS` (or TheSiege's `.ips`) on its setup screen (skip the patch if your ROM is already in English) and press Play: it runs the same local build. Saves, settings and the build then live in the game's `recompdata` folder in RecompLauncher's library ([docs/recomplauncher.md](docs/recomplauncher.md)).
 
 | | Keyboard (one hand) | Gamepad |
 | --- | --- | --- |

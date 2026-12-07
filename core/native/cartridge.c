@@ -3,13 +3,19 @@
 #include <string.h>
 #include "recomp_mod/sha256.h"
 
-/* The SH_V<i>_* versions and SH_PATCH_SHA256 come from roms/manifest.json
- * at configure time (tools/native_flags.py identity()). */
+/* The SH_V<i>_* versions come from roms/manifest.json at configure time
+ * (tools/native_flags.py identity()). */
 
 static const ShVersion versions[] = {
-    {SH_V0_ID, SH_V0_NAME, SH_V0_SOURCE, SH_V0_PRG, SH_V0_HEADER},
+    {SH_V0_ID, SH_V0_NAME, SH_V0_SOURCE, SH_V0_PRG, SH_V0_HEADER, SH_V0_PATCH},
 #if SH_VERSION_COUNT > 1
-    {SH_V1_ID, SH_V1_NAME, SH_V1_SOURCE, SH_V1_PRG, SH_V1_HEADER},
+    {SH_V1_ID, SH_V1_NAME, SH_V1_SOURCE, SH_V1_PRG, SH_V1_HEADER, SH_V1_PATCH},
+#endif
+#if SH_VERSION_COUNT > 2
+    {SH_V2_ID, SH_V2_NAME, SH_V2_SOURCE, SH_V2_PRG, SH_V2_HEADER, SH_V2_PATCH},
+#endif
+#if SH_VERSION_COUNT > 3
+    {SH_V3_ID, SH_V3_NAME, SH_V3_SOURCE, SH_V3_PRG, SH_V3_HEADER, SH_V3_PATCH},
 #endif
 };
 _Static_assert(SH_VERSION_COUNT == sizeof(versions) / sizeof(versions[0]) && SH_VERSION_COUNT <= SH_MAX_VERSIONS,
@@ -114,7 +120,15 @@ int sh_rom_kind(const uint8_t *rom, size_t rom_len) {
 
 int sh_source_matches(const uint8_t *rom, size_t rom_len) { return sh_rom_kind(rom, rom_len) != 0; }
 
-int sh_patch_matches(const uint8_t *ips, size_t ips_len) { return matches(ips, ips_len, SH_PATCH_SHA256); }
+int sh_patch_matches(const uint8_t *ips, size_t ips_len) {
+    uint8_t hash[32];
+    char text[65];
+    rmod_sha256_compute(ips, ips_len, hash);
+    sh_hex(hash, 32, text);
+    for (int v = 0; v < SH_VERSION_COUNT; v++)
+        if (!strcmp(text, versions[v].patch)) return 1;
+    return 0;
+}
 
 int sh_prepare(const uint8_t *rom, size_t rom_len, const uint8_t *ips, size_t ips_len, ShCartridge *out) {
     /* Hash plausible payloads even when a header lies about its size or trainer. */
@@ -126,7 +140,7 @@ int sh_prepare(const uint8_t *rom, size_t rom_len, const uint8_t *ips, size_t ip
     int kind = identify(rom, rom_len, &offset, &version);
     if (!kind) {
         snprintf(out->error, sizeof(out->error),
-            "Unsupported ROM. Choose Sweet Home (Japan): the original cartridge dump or its mapper 2 conversion, untranslated or with Patch 1.00 applied.");
+            "Unsupported ROM. Choose Sweet Home (Japan): the original cartridge dump or its mapper 2 conversion, untranslated or with a supported English translation applied.");
         return 0;
     }
     char claimed[33] = "headerless";
@@ -143,13 +157,28 @@ int sh_prepare(const uint8_t *rom, size_t rom_len, const uint8_t *ips, size_t ip
     }
     if (!ips || !ips_len) {
         snprintf(out->error, sizeof(out->error),
-            "This ROM is not translated yet. Extract SH100.IPS from Gaijin Productions' Patch 1.00 and choose it too.");
+            "This ROM is not translated yet. Choose an English patch too: SH100.IPS from Gaijin Productions' Patch 1.00, or the .ips of JMN and TheSiege's translation 2.0.");
         return 0;
     }
-    if (!matches(ips, ips_len, SH_PATCH_SHA256)) {
+    /* The same dump with the translation this IPS makes (identify() found
+     * the first version of the dump). */
+    const ShVersion *chosen = NULL;
+    uint8_t hash[32];
+    char text[65];
+    rmod_sha256_compute(ips, ips_len, hash);
+    sh_hex(hash, 32, text);
+    for (int v = 0; v < SH_VERSION_COUNT && !chosen; v++)
+        if (!strcmp(versions[v].source_prg, version->source_prg) && !strcmp(versions[v].patch, text)) chosen = &versions[v];
+    if (!chosen) {
         snprintf(out->error, sizeof(out->error),
-            "Unsupported IPS. Extract SH100.IPS from Gaijin Productions' Patch 1.00.");
+            "Unsupported IPS. Choose SH100.IPS from Gaijin Productions' Patch 1.00, or the .ips of JMN and TheSiege's translation 2.0.");
         return 0;
+    }
+    if (chosen != version) {
+        version = chosen;
+        runtime_header(version, out->image);
+        snprintf(out->log, sizeof(out->log), "Version %s (%s). PRG offset %u. Header %s -> %s. Byte 8 declares one 8 KiB PRG RAM unit.",
+            version->id, version->name, (unsigned)offset, claimed, version->header);
     }
     if (!sh_apply_ips(out->image, SH_IMAGE_BYTES, ips, ips_len, out->error, sizeof(out->error))) return 0;
     if (!matches(out->image + 16, SH_PRG_BYTES, version->patched_prg)) {

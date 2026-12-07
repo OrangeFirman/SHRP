@@ -27,11 +27,19 @@ static int failures, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
     printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+/* JMN and TheSiege's translation reaches the idle field at frame 5720 on this
+ * route; from there its Confirm presses would open and close the field's
+ * menus in another rhythm, so they stop, and so does the Back that closes
+ * them (the other versions are unchanged). */
+static int route_siege(void) {
+    const ShVersion *v = sh_machine_version();
+    return v && strstr(v->id, "-siege") != NULL;
+}
 static unsigned opening(unsigned f) {   /* the scripted opening route (originally tests/fixtures/opening.mjs) */
     if (f >= 360 && f < 373) return 16;
     if (f >= 540 && f < 550) return 1;
-    if (f >= 575 && f <= 6500 && f % 36 < 7) return 128;
-    if (f > 6500 && f < 6507) return 64;
+    if (f >= 575 && f <= 6500 && f % 36 < 7 && !(f >= 5720 && route_siege())) return 128;
+    if (f > 6500 && f < 6507 && !route_siege()) return 64;
     if (f >= 6600 && f < 6640) return 8;
     if (f >= 6680 && f < 6710) return 2;
     if (f >= 6740 && f < 6746) return 128;

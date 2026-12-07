@@ -129,7 +129,7 @@ static int icon_space(const uint8_t *row, int first, int end, int left, int righ
                       const uint32_t *pixels, int roster, Icon *out) {
     /* Keep the five list icons in a column. Single spaces in speech and window
      * titles take an 8 px icon. Never paint over a live cursor. */
-    int after = row[end] == 0xd9 || row[end] == 0xda ? end + 1 : end;
+    int after = row[end] == (fe_siege() ? 0xa4 : 0xd9) || row[end] == 0xda ? end + 1 : end;
     int slots[3], n = 0;
     if (roster) slots[n++] = first + 5 > end ? first + 5 : end;
     slots[n++] = after;

@@ -38,6 +38,7 @@ static const uint8_t own[G_COUNT][8] = {
     [G_DASH] = {0, 0, 0, 0x7c, 0x7c, 0, 0, 0},
     [G_LPAREN] = {0x0c, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0c, 0},
     [G_RPAREN] = {0x30, 0x18, 0x0c, 0x0c, 0x0c, 0x18, 0x30, 0},
+    [G_PLUS] = {0, 0x18, 0x18, 0x7e, 0x18, 0x18, 0, 0},   /* JMN and TheSiege's translation has no '+' tile */
     [G_SEGMENT] = {0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0xfc, 0},
     [G_SEGMENT_EMPTY] = {0xfc, 0x84, 0x84, 0x84, 0x84, 0x84, 0xfc, 0},
     [G_CROSS] = {0, 0x44, 0x28, 0x10, 0x28, 0x44, 0, 0},
@@ -95,8 +96,12 @@ void fe_glyph(FeCanvas *c, int x, int y, int glyph, uint32_t color) {
     bits(c, x, y, styled ? styled : own[glyph], color);
 }
 
-/* ASCII to the patched font's tile numbers. Negative values are our glyphs. */
+/* ASCII to the patched font's tile numbers. Negative values are our glyphs.
+ * JMN and TheSiege's translation has "cl" and "ri" at $D9 and $F7: its
+ * period is $A4, and '+' is our own glyph. */
 static int tile_for(unsigned char ch) {
+    if (fe_siege() && ch == '.') return 0xa4;
+    if (fe_siege() && ch == '+') return -1 - G_PLUS;
     if (ch == 'E') return 0xb9;
     if (ch == 'Z') return 0xf0;
     if (ch >= 'A' && ch <= 'Y') return 0xa0 + (ch - 'A');

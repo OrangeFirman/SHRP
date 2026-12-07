@@ -29,11 +29,19 @@ static int failures, checks, diag;
 enum { PARTY = 1, ITEM, TEAM, LOOK };
 static const char *const names[] = {"", "Party", "Item", "Team", "Look"};
 
+/* JMN and TheSiege's translation reaches the idle field at frame 5720 on this
+ * route; from there its Confirm presses would open and close the field's
+ * menus in another rhythm, so they stop, and so does the Back that closes
+ * them (the other versions are unchanged). */
+static int route_siege(void) {
+    const ShVersion *v = sh_machine_version();
+    return v && strstr(v->id, "-siege") != NULL;
+}
 static unsigned opening(unsigned f) {   /* the scripted opening route (originally tests/fixtures/opening.mjs) */
     if (f >= 360 && f < 373) return 16;
     if (f >= 540 && f < 550) return 1;
-    if (f >= 575 && f <= 6500 && f % 36 < 7) return 128;
-    if (f > 6500 && f < 6507) return 64;
+    if (f >= 575 && f <= 6500 && f % 36 < 7 && !(f >= 5720 && route_siege())) return 128;
+    if (f > 6500 && f < 6507 && !route_siege()) return 64;
     if (f >= 6600 && f < 6640) return 8;
     if (f >= 6680 && f < 6710) return 2;
     if (f >= 6740 && f < 6746) return 128;
@@ -540,6 +548,54 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 4; i++) { step(3, 1); step(8, 0); }
         CHECK(ram()[0x89] == 16, "Right four times reaches place 4's window (row %u)", ram()[0x89]);
         tap(64); settle();
+
+        /* The fresco's "use an item here" prompt (01:$9F28) with five: no
+         * window opens over the picture (owner report, December 7, 2026);
+         * places 3-4 take turns in window $12 as the cursor reaches them,
+         * and a pick there is that member's item. Room $3A's fresco, seen
+         * from (0x78, 0x48) facing up (Look), as in the owner's save. */
+        load(&five);
+        CHECK(sh_cheat_warp(0x3a), "teleport to the fresco room");
+        for (int f = 0; f < 600 && !(ram()[0x4b] == 0x3a && field_idle()); f++) frame(0);
+        for (int i = 0; i < 5; i++) set_position((unsigned)line[i], i ? 0x88 : 0x78, 0x48);
+        sh_machine_poke(0x55f + leader, 3);
+        sh_machine_poke(0x595 + leader, 3);
+        step(2, 0);
+        tap(128); wait_cursor(1); for (int i = 0; i < 4; i++) tap(4); tap(128);   /* Look */
+        int fresco = 0;
+        for (int f = 0; f < 1500 && !fresco; f++) {
+            const uint8_t *r = ram();
+            if (r[0xc8] && r[0xc9] == 4 && !r[0xe7]) { tap(128); continue; }
+            fresco = r[0x4b] == 0x70 && r[0x88] && r[0x8a] && !r[0xc8];
+            frame(0);
+        }
+        CHECK(fresco, "Look at the fresco shows it with its command window (room %02X, $88 %u)", ram()[0x4b], ram()[0x88]);
+        static uint32_t picture[256 * 240];
+        memcpy(picture, sh_machine_argb(), sizeof(picture));
+        tap(1); tap(128);   /* Item */
+        for (int f = 0; f < 300 && !(ram()[0x88] == 0x12 && ram()[0x8a] && !ram()[0xb8]); f++) frame(0);
+        step(20, 0);
+        int intact = 1;
+        for (int i = 32 * 256; i < 144 * 256; i++) if (sh_machine_argb()[i] != picture[i]) intact = 0;
+        CHECK(ram()[0x88] == 0x12 && intact && cart_byte(0x6029) == (unsigned)line[2],
+              "the prompt opens three windows below the fresco, the picture untouched ($88 %02X, $6029 %u)", ram()[0x88], cart_byte(0x6029));
+        int paged = 1;
+        for (int i = 0; i < 4; i++) {
+            step(3, 1); step(30, 0);
+            unsigned place = ram()[0x89] / 3;
+            if (place >= 2 && cart_byte(0x6029) != (unsigned)line[place]) paged = 0;
+        }
+        intact = 1;
+        for (int i = 32 * 256; i < 144 * 256; i++) if (sh_machine_argb()[i] != picture[i]) intact = 0;
+        CHECK(paged && ram()[0x89] == 12 && intact, "Right reaches place 4, window $12 showing each of places 2-4 in turn (row %u, $6029 %u)",
+              ram()[0x89], cart_byte(0x6029));
+        step(3, 2); step(30, 0);
+        CHECK(ram()[0x89] == 9 && cart_byte(0x6029) == (unsigned)line[3], "Left back to place 3 shows its items again (row %u, $6029 %u)",
+              ram()[0x89], cart_byte(0x6029));
+        step(3, 128);
+        for (int f = 0; f < 60 && ram()[0x88] == 0x12; f++) frame(0);
+        CHECK(cart_byte(0x6122) == (unsigned)line[3] && ram()[0x6f3] == cart_byte(0x6255 + line[3]),
+              "a pick in place 3's window is place 3's item (slot %u, item %02X)", cart_byte(0x6122), ram()[0x6f3]);
 
         /* Party to the last member reverses the line, nobody moving. */
         load(&five);

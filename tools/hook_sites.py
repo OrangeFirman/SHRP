@@ -1,6 +1,6 @@
 """Write core/game.toml's [[mod_function_hook]] sites from symbols/hook-sites.txt.
 
-    python tools/hook_sites.py           check both versions, rewrite game.toml
+    python tools/hook_sites.py           check every version found, rewrite game.toml
 
 Each line of symbols/hook-sites.txt is `BANK ADDR [internal]` (hex; bank 0F
 is the fixed bank at $C000). Every site gets a content key so the generator knows
@@ -37,22 +37,29 @@ def key(prg, bank, addr):
 
 
 
-def patched(rom):
+def patched(rom, ips):
     import hashlib
     version, kind, prg = cartridge.identify(rom)
     image = bytearray(bytes.fromhex(version["runtimeHeader"]) + prg)
     if kind == 1:
-        cartridge.apply_ips(image, cartridge._pick("SH_IPS", ".ips").read_bytes())
+        version = cartridge._with_patch(version, ips)
+        cartridge.apply_ips(image, ips)
     assert hashlib.sha256(bytes(image[16:])).hexdigest() == version["patchedPrgSha256"]
-    return bytes(image[16:])
+    return version["id"], bytes(image[16:])
 
 
 # Every supported version this machine has: the project folder's ROM (or
-# SH_ROM) and roms/*.nes.
+# SH_ROM) and roms/*.nes, each with every supported .ips in the project
+# folder (or SH_IPS).
+import hashlib
 roms = {cartridge.rom_bytes()} | {p.read_bytes() for p in (ROOT / "roms").glob("*.nes")}
-prgs = [patched(r) for r in roms]
-if len({cartridge.identify(r)[0]["name"] for r in roms}) < 2:
-    print("warning: only one version found; the keys are not checked against the other")
+known = {p["sha256"] for p in cartridge.manifest["patches"]}
+patches = {p.read_bytes() for p in ROOT.iterdir() if p.suffix.lower() == ".ips" and p.is_file()}
+patches = {b for b in patches if hashlib.sha256(b).hexdigest() in known} or {cartridge.ips_path().read_bytes()}
+prgs = dict(patched(r, i) for r in roms for i in patches)
+prgs = list(prgs.values()) if len(prgs) else []
+if len(prgs) < len(cartridge.manifest["versions"]):
+    print(f"warning: {len(prgs)} of {len(cartridge.manifest['versions'])} versions found; the keys are checked against these only")
 out = [BEGIN]
 for bank, addr, internal in sites():
     keys = {key(p, bank, addr) for p in prgs}

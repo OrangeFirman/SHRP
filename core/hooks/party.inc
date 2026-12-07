@@ -577,9 +577,12 @@ static int hook_items_open(uint16_t addr) {
  * 01:$9F28 (0D:$91F6's step 4) opens windows $10-$12 (templates $17-$19,
  * x 32, 96 and 160, y 144, 80 lines high) for the active leader and places
  * 1-2, then the cursor walks window $12's list (three rows per window) and
- * $9F90 turns the row into the owner and slot. Places 3 and 4 get windows
- * above, at x 32 and 96, y 64, opened like place 2's ($9F83's parameters);
- * which ones are open follows from $6029, the owner the last window took. */
+ * $9F90 turns the row into the owner and slot. The prompt runs over a
+ * picture (a fresco): above y 144 the screen shows the picture's own tiles,
+ * so no window can open there. Places 3 and 4 share window $12 with place
+ * 2 instead: their rows sit where place 2's do, and when the cursor moves
+ * to another of the three, window $12 opens again in place for that member
+ * ($9F83's call and parameters, $6029 = the owner it shows). */
 static int party_prompt(int m[5]) {
     int a = PR(0x6179) % 5;
     if (!party_big(a)) return 0;
@@ -589,23 +592,32 @@ static int party_prompt(int m[5]) {
 }
 
 static int party_prompt_byte(int n, unsigned i) {
-    static const uint8_t rows[2][3] = {{10, 12, 13}, {5, 7, 8}};
-    static const uint8_t cols[5] = {2, 6, 10, 2, 6};
+    static const uint8_t rows[3] = {10, 12, 13};
+    static const uint8_t cols[5] = {2, 6, 10, 10, 10};
     if (i >= (unsigned)n * 3) return 0;
-    return cols[i / 3] << 4 | rows[i / 3 >= 3][i % 3];
+    return cols[i / 3] << 4 | rows[i % 3];
 }
 
-/* 01:$9F88 (step 3): once place 2's window is drawn, places 3 and 4's. */
+/* 01:$9F88 (step 3, each frame of the cursor walk): window $12 shows the
+ * member of places 2-4 the cursor is on, or was last on. */
+static int prompt_row = -1;   /* the cursor row to put back once $12 is open again */
 static int hook_prompt_open(uint16_t addr) {
     if (!bank_is(0x01, addr)) return 0;
-    int m[5], n = party_prompt(m), place;
-    if (!n || PR(0xb8) || PR(0x88) != 0x12) return 0;
-    if (PR(0x6029) == m[2]) place = 3;
-    else if (PR(0x6029) == m[3] && n == 5) place = 4;
-    else return 0;
+    int m[5], n = party_prompt(m);
+    if (!n || PR(0xb8) || PR(0x88) != 0x12) { if (!n) prompt_row = -1; return 0; }
+    unsigned row = PR(0x89), place = row / 3;
+    if (prompt_row >= 0) {
+        if (row != (unsigned)prompt_row) { pw(0x89, prompt_row); row = prompt_row; place = row / 3; }
+        prompt_row = -1;
+    }
+    if (place < 2 || place >= (unsigned)n || PR(0x6029) == m[place]) return 0;
+    uint8_t shown = PR(0x6029);
     pw(0x6029, m[place]);
-    /* $9F83: JSR $F428, window $12, template $19 (x 160, y 144) */
-    if (!party_open_window(0x9f86, 0x12, 0x19, place == 3 ? 0x24 : 0x64)) { pw(0x6029, m[place - 1]); return 0; }
+    /* $9F83: JSR $F428, window $12, template $19 (x 160, y 144), its own position */
+    unsigned table = 0x4000 + 0x1b60 + 2 * 0x19;
+    uint8_t pos = party_prg ? party_prg[0x4000 + ((party_prg[table] | party_prg[table + 1] << 8) & 0x3fff) + 1] : 0;
+    if (!party_open_window(0x9f86, 0x12, 0x19, pos)) { pw(0x6029, shown); return 0; }
+    prompt_row = (int)row;
     return 1;
 }
 

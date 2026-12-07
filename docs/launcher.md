@@ -57,7 +57,7 @@ Zig's cache in the data folder is about 94 MB after the first build.
 
 ## Verification
 
-`python tests/launcher.py`: 51 of 51 checks (December 5, 2026: first build 138 s, cached launch 68 ms, the original cartridge's build 31 s, rebuild 27 s). It runs against the package in a fresh data folder named `launcher-tëst データ` and covers:
+`python tests/launcher.py`: 55 of 55 checks (December 7, 2026: first build 127 s, cached launch 61 ms, the original cartridge's build 25 s, TheSiege's translation 24 s, rebuild 23 s; the four new checks build TheSiege's translation from an IPS, reuse that build for a ROM that already carries it, and return to Patch 1.00). It runs against the package in a fresh data folder named `launcher-tëst データ` and covers:
 
 - A first build from the project folder, including Zig's C runtime, with `CPATH`, `C_INCLUDE_PATH` and `LIBRARY_PATH` pointing at headers that would break it; the build log names each variable it ignored.
 - A cached launch under 5 s, using the remembered files.

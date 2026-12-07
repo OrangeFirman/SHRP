@@ -12,13 +12,15 @@ CFLAGS = TARGET + ["-O2", "-std=c11", "-fno-sanitize=undefined", "-w",
 def identity(manifest):
     """The supported versions as -D flags for core/native/cartridge.c.
 
-    SH_V<i>_ID, _NAME, _SOURCE, _PRG and _HEADER for each version in
-    roms/manifest.json, plus the shared patch hash, save id and NESRecomp
-    revision. The C side reads up to SH_MAX_VERSIONS of them."""
-    flags = [f'-DSH_PATCH_SHA256="{manifest["patchSha256"]}"', f'-DSH_SAVE_ID="{manifest["saveId"]}"',
+    SH_V<i>_ID, _NAME, _SOURCE, _PRG, _HEADER and _PATCH for each version in
+    roms/manifest.json, with the hash of its IPS (_PATCH), plus the shared
+    save id and NESRecomp revision. The C side reads up to SH_MAX_VERSIONS
+    of them."""
+    flags = [f'-DSH_SAVE_ID="{manifest["saveId"]}"',
              f'-DSH_NESRECOMP_REV="{manifest["nesrecomp"]}"', f'-DSH_VERSION_COUNT={len(manifest["versions"])}']
     for i, v in enumerate(manifest["versions"]):
         for name, key in [("ID", "id"), ("NAME", "name"), ("SOURCE", "sourcePrgSha256"),
-                          ("PRG", "patchedPrgSha256"), ("HEADER", "runtimeHeader")]:
+                          ("PRG", "patchedPrgSha256"), ("HEADER", "runtimeHeader"),
+                          ("PATCH", "patchSha256")]:
             flags.append(f'-DSH_V{i}_{name}="{v[key]}"')
     return flags

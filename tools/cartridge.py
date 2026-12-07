@@ -1,7 +1,8 @@
 """Verified cartridge inputs for developer tools. Nothing is written.
 
-The ROM and IPS come from the project folder (one .nes and one .ips) or from
-SH_ROM / SH_IPS. The PRG is found under any header (16-byte iNES, 528 with a
+The ROM and IPS come from the project folder (one .nes; the IPS of the first
+patch in roms/manifest.json found there, by hash) or from SH_ROM / SH_IPS.
+A version is a dump with one translation: the IPS decides which. The PRG is found under any header (16-byte iNES, 528 with a
 trainer, or none) and identified as one of the supported versions in
 roms/manifest.json, untranslated or already translated. An untranslated PRG
 is patched in memory and checked again: the same rules as
@@ -26,6 +27,18 @@ def _pick(env, suffix, required=True):
             return None
         sys.exit(f"Set {env}: found {len(found)} {suffix} files in {ROOT}.")
     return found[0]
+
+
+def ips_path():
+    """SH_IPS, or the project folder's .ips of the first manifest patch present."""
+    if os.environ.get("SH_IPS"):
+        return Path(os.environ["SH_IPS"])
+    found = {hashlib.sha256(p.read_bytes()).hexdigest(): p for p in ROOT.iterdir()
+             if p.suffix.lower() == ".ips" and p.is_file()}
+    for patch in manifest["patches"]:
+        if patch["sha256"] in found:
+            return found[patch["sha256"]]
+    sys.exit(f"Set SH_IPS: no supported .ips file in {ROOT}.")
 
 
 def rom_bytes():
@@ -71,18 +84,29 @@ def apply_ips(image, ips):
 
 
 def version():
-    """The manifest entry of the ROM in use."""
-    return identify(rom_bytes())[0]
+    """The manifest entry of the ROM in use (with the IPS in use, untranslated)."""
+    version, kind, prg = identify(rom_bytes())
+    return version if kind == 2 else _with_patch(version, ips_path().read_bytes())
+
+
+def _with_patch(version, ips):
+    """The version of this dump that the IPS translates."""
+    digest = hashlib.sha256(ips).hexdigest()
+    for v in manifest["versions"]:
+        if v["sourcePrgSha256"] == version["sourcePrgSha256"] and v["patchSha256"] == digest:
+            return v
+    sys.exit("Unsupported IPS.")
 
 
 def patched_image():
     """The runtime header plus the patched PRG, as the generator reads it."""
     version, kind, prg = identify(rom_bytes())
-    image = bytearray(bytes.fromhex(version["runtimeHeader"]) + prg)
+    ips = None
     if kind == 1:
-        ips = _pick("SH_IPS", ".ips").read_bytes()
-        if hashlib.sha256(ips).hexdigest() != manifest["patchSha256"]:
-            sys.exit("Unsupported IPS.")
+        ips = ips_path().read_bytes()
+        version = _with_patch(version, ips)
+    image = bytearray(bytes.fromhex(version["runtimeHeader"]) + prg)
+    if ips is not None:
         apply_ips(image, ips)
     if hashlib.sha256(bytes(image[16:])).hexdigest() != version["patchedPrgSha256"]:
         sys.exit("Patched PRG mismatch.")

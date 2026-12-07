@@ -20,9 +20,13 @@ PACKAGE = Path(os.environ.get("SH_PACKAGE", ROOT / "dist/native/SweetHomeRecomp"
 LAUNCHER = PACKAGE / "SweetHomeLauncher.exe"
 FILES = PACKAGE / "files"
 DATA = ROOT / "build/qa" / "launcher-tëst データ"
-rom = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".nes")
-ips = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".ips")
+import json
 digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+PATCHES = {p["id"]: p["sha256"] for p in json.loads((ROOT / "roms/manifest.json").read_text())["patches"]}
+rom = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".nes")
+# Patch 1.00 (SH100.IPS), and JMN and TheSiege's translation when it is there.
+ips = next(p for p in ROOT.iterdir() if p.suffix.lower() == ".ips" and digest(p) == PATCHES["gaijin"])
+siege = next((p for p in ROOT.iterdir() if p.suffix.lower() == ".ips" and digest(p) == PATCHES["siege"]), None)
 before = (digest(rom), digest(ips))
 checks = failures = 0
 
@@ -130,6 +134,26 @@ if originals:
     check(code == 0 and "The game is built." in out and builds() == first, "back to the first version: " + out)
 else:
     print("No original cartridge dump in roms/: its checks were skipped.")
+
+# JMN and TheSiege's translation: the same dump with its IPS is another
+# version, with its own build; a ROM that already carries it needs no IPS.
+if siege:
+    code, out, seconds = run("--rom", str(rom), "--ips", str(siege), "--no-launch")
+    check(code == 0 and "TheSiege" in out and "The game is built." in out, "TheSiege's translation build: " + out)
+    check(len(builds()) == 1 and builds() != first, f"TheSiege's translation has its own key: {builds()}")
+    print(f"TheSiege's translation build: {seconds:.1f} s")
+    os.environ["SH_IPS"] = str(siege)
+    english_siege = ENGLISH / "Sweet Home (TheSiege).nes"
+    english_siege.write_bytes(rom.read_bytes()[:16] + cartridge.patched_prg())
+    os.environ["SH_IPS"] = str(ips)
+    code, out, _ = run("--rom", str(english_siege), "--ips", "", "--no-launch")
+    check(code == 0 and "Your English ROM is verified" in out and "TheSiege" in out and "Using the existing build." in out,
+          "a ROM with TheSiege's translation, no IPS: " + out)
+    english_siege.unlink()
+    code, out, _ = run("--rom", str(rom), "--ips", str(ips), "--no-launch")
+    check(code == 0 and "The game is built." in out and builds() == first, "back to Patch 1.00: " + out)
+else:
+    print("No .ips of JMN and TheSiege's translation in the project folder: its checks were skipped.")
 
 # Any change to what a build is made from changes the key and rebuilds.
 toml = FILES / "recompiler/game.toml"

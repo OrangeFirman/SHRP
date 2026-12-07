@@ -4,7 +4,7 @@ Run tools/build_zig.py first. The tracer reuses its runtime and game objects,
 except that upstream cyc_trace.c is recompiled with cyc_trace_instruction
 renamed so the tracer can observe each instruction start. Not shipped.
 
-    python tools/build_trace.py
+    python tools/build_trace.py [--out build/zig]   the build_zig.py output folder to use
 """
 import json
 import os
@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build/zig"
+OUT = ROOT / (sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "build/zig")
 toolchain = json.loads((ROOT / "toolchain/zig.json").read_text())
 ZIG = ROOT / "upstream/zig" / toolchain["directory"] / "zig.exe"
 env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(OUT / "cache/global"), ZIG_LOCAL_CACHE_DIR=str(OUT / "cache/local"))

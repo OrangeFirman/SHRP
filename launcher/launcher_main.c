@@ -544,7 +544,7 @@ static void pick_folder(void) {
     BROWSEINFOW bi = {0};
     wchar_t error[512];
     bi.hwndOwner = window;
-    bi.lpszTitle = L"Choose the folder with your Sweet Home ROM and SH100.IPS";
+    bi.lpszTitle = L"Choose the folder with your Sweet Home ROM and the English patch";
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     LPITEMIDLIST id = SHBrowseForFolderW(&bi);
     if (!id) return;

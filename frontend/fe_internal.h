@@ -108,7 +108,7 @@ void fe_tile(FeCanvas *c, int x, int y, int tile, uint32_t color);   /* game fon
 void fe_window(FeCanvas *c, int x, int y, int w, int h);
 /* Special glyphs from our own art (not the game's). */
 enum { G_LEFT, G_RIGHT, G_UP, G_DOWN, G_APOSTROPHE, G_DASH, G_LPAREN, G_RPAREN, G_SEGMENT, G_SEGMENT_EMPTY,
-       G_CROSS, G_CIRCLE, G_SQUARE, G_TRIANGLE, G_COUNT };
+       G_CROSS, G_CIRCLE, G_SQUARE, G_TRIANGLE, G_PLUS, G_COUNT };
 void fe_glyph(FeCanvas *c, int x, int y, int glyph, uint32_t color);
 /* Input glyphs, 12 px tall. Width returned. key_or_pad: 0 key, 1 pad. */
 int  fe_input_glyph(FeCanvas *c, int x, int y, int is_pad, int code, int family);
@@ -264,6 +264,9 @@ int fe_map_unlock_all(void);
 const char *fe_item_name(int item, char *out, size_t len);
 /* The patch's tiles as text, two-letter tiles spelled out (font.c). */
 int fe_tiles_text(const uint8_t *tiles, int n, char *out, size_t len);
+/* The game runs JMN and TheSiege's translation: tiles $D9 and $F7 are "cl"
+ * and "ri", not '.' and '+' (font.c). */
+int fe_siege(void);
 int  fe_slot_save(int slot, char *message, size_t message_len);
 int  fe_slot_load(int slot, char *message, size_t message_len);
 /* Slot details for the menu. slot 0 is the quick slot. */

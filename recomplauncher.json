@@ -7,16 +7,15 @@
     {
       "id": "game",
       "label": "Your Sweet Home (Japan) Famicom ROM (.nes)",
-      "help": "The original cartridge dump or its mapper 2 conversion (GoodNES tag [hM02]), whatever its header or file name. A ROM that already has Patch 1.00 applied needs no patch file.",
+      "help": "The original cartridge dump or its mapper 2 conversion (GoodNES tag [hM02]), whatever its header or file name. A ROM that already has Patch 1.00 or JMN and TheSiege's translation 2.0 applied needs no patch file.",
       "formats": [{ "type": "file", "extensions": ["nes"] }]
     },
     {
       "id": "patch",
-      "label": "SH100.IPS, the English patch 1.00 by Gaijin Productions",
-      "help": "Skip this if your ROM is already in English. Otherwise get it from Zophar's Domain (zophar.net/translations/nes/english/sweet-home.html): choose Patch 1.00 and extract SH100.IPS. Your files are never changed.",
+      "label": "The English patch (.ips): SH100.IPS from Patch 1.00 by Gaijin Productions, or JMN and TheSiege's translation 2.0",
+      "help": "Skip this if your ROM is already in English. Otherwise get Patch 1.00 from Zophar's Domain (zophar.net/translations/nes/english/sweet-home.html) and extract SH100.IPS, or use the .ips of JMN and TheSiege's translation 2.0. The game checks the patch. Your files are never changed.",
       "role": "update",
       "optional": true,
-      "sha256": "2e005414acbd462daf7b1d40f945e63b4be9dc35797e9f823e2d8a2ebb20c63f",
       "formats": [{ "type": "file", "extensions": ["ips"] }]
     }
   ],

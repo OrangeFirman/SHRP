@@ -197,8 +197,10 @@ static const Art thin_narrow[] = {
 
 /* Tiles $A0-$FF: the character each one shows, or 0 (a two-letter tile, or
  * not a letter). '~' is the three-dot ellipsis. $CD is the patch's "i" that
- * joins the "ght" pair ($F9 $FA), as in "Lighter". */
-static const char single[96] = {
+ * joins the "ght" pair ($F9 $FA), as in "Lighter". JMN and TheSiege's
+ * translation keeps this layout but for two tiles: $D9 is "cl" (here '.')
+ * and $F7 "ri" (here '+'); build() changes them for it. */
+static char single[96] = {
     'A', 'B', 'C', 'D', '.', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P',     /* $A0 */
     'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'E', 'a', 'b', 'c', 'd', 'e', 'f',     /* $B0 */
     'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 0, 'i', '?', '!',       /* $C0 */
@@ -208,7 +210,16 @@ static const char single[96] = {
 };
 
 static uint8_t glyph[3][96][8], replaced[96], ui[3][G_COUNT][8], has_ui[G_COUNT];
-static int built;
+static int built, built_siege;
+
+/* The game runs JMN and TheSiege's translation (roms/manifest.json, a
+ * version whose id ends in "-siege"), not Patch 1.00. */
+int fe_siege(void) {
+    const ShVersion *v = sh_machine_version();
+    size_t n = v ? strlen(v->id) : 0;
+    return n > 6 && !strcmp(v->id + n - 6, "-siege");
+}
+static void build(void);
 
 static const Art *find(const Art *set, char ch) {
     for (; set->ch; set++)
@@ -246,11 +257,15 @@ int fe_tiles_text(const uint8_t *tiles, int n, char *out, size_t len) {
         {0xe3, "'t"}, {0xef, "it"}, {0xf8, "il"}, {0xf9, "gh"}, {0xfa, "t"}, {0xff, " "}};
     size_t k = 0;
     if (!len) return 0;
+    build();
+    int siege = built_siege;
     for (int i = 0; i < n; i++) {
         uint8_t t = tiles[i];
         char one[2] = {t >= 0xa0 ? single[t - 0xa0] : 0, 0};
         const char *add = one[0] ? one : "?";
         for (size_t p = 0; p < sizeof(pairs) / sizeof(pairs[0]); p++) if (pairs[p].tile == t) add = pairs[p].text;
+        if (siege && t == 0xd9) add = "cl";
+        if (siege && t == 0xf7) add = "ri";
         for (; *add && k + 1 < len; add++) out[k++] = *add;
     }
     out[k] = 0;
@@ -293,9 +308,20 @@ static void build_style(int s) {
     store(glyph[s][0xf9 - 0xa0], ght, 0);
     store(glyph[s][0xfa - 0xa0], ght, 1);
     for (size_t k = 0; k < sizeof(pairs) / sizeof(pairs[0]); k++) replaced[pairs[k] - 0xa0] = 1;
+    if (built_siege) {   /* JMN and TheSiege's "cl" and "ri" */
+        const Art *c = N('c'), *r = N('r');
+        uint16_t cl[8] = {0}, ri[8] = {0};
+        int cw = art_width(c), rw = art_width(r), lw = art_width(l);
+        int cx = (8 - (cw + 1 + lw)) / 2, rx = (8 - (rw + 1 + iw)) / 2;
+        stamp(cl, c, cx > 0 ? cx : 0); stamp(cl, l, (cx > 0 ? cx : 0) + cw + 1);
+        stamp(ri, r, rx > 0 ? rx : 0); stamp(ri, i, (rx > 0 ? rx : 0) + rw + 1);
+        store(glyph[s][0xd9 - 0xa0], cl, 0);
+        store(glyph[s][0xf7 - 0xa0], ri, 0);
+        replaced[0xd9 - 0xa0] = replaced[0xf7 - 0xa0] = 1;
+    }
     /* The front end's own punctuation (draw.c), in the same style. */
     static const struct { int glyph; char ch; } own[] = {
-        {G_APOSTROPHE, '\''}, {G_DASH, '-'}, {G_LPAREN, '('}, {G_RPAREN, ')'}};
+        {G_APOSTROPHE, '\''}, {G_DASH, '-'}, {G_LPAREN, '('}, {G_RPAREN, ')'}, {G_PLUS, '+'}};
     for (size_t k = 0; k < sizeof(own) / sizeof(own[0]); k++) {
         centered(ui[s][own[k].glyph], F(own[k].ch));
         has_ui[own[k].glyph] = 1;
@@ -305,7 +331,12 @@ static void build_style(int s) {
 }
 
 static void build(void) {
-    if (built) return;
+    int siege = fe_siege();
+    if (built && built_siege == siege) return;
+    built_siege = siege;
+    single[0xd9 - 0xa0] = siege ? 0 : '.';
+    single[0xf7 - 0xa0] = siege ? 0 : '+';
+    memset(replaced, 0, sizeof(replaced));
     build_style(1);
     build_style(2);
     built = 1;
